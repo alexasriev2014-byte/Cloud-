@@ -135,7 +135,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private const val DEFAULT_TERABOX_ROOT = "/From: Other Device/GH7ST CLOUD-/"
+private const val DEFAULT_TERABOX_ROOT = "/From: Other Device/GH7ST CLOUD - APP_ID/"
 
 private enum class AppTab(val label: String) {
     HOME("Обзор"), FILES("Файлы"), CLOUD("Облако"), ACTIVITY("История"), SETTINGS("Настройки")
