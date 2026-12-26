@@ -252,7 +252,9 @@ class TeraboxClient {
             readTimeout = 120000
             instanceFollowRedirects = true
         }
-        destination.parentFile?.mkdirs()
+        val parent = destination.parentFile ?: File(".")
+        parent.mkdirs()
+        val temporary = File.createTempFile("gh7st_terabox_", ".part", parent)
         try {
             val status = connection.responseCode
             if (status !in 200..299) {
@@ -260,8 +262,17 @@ class TeraboxClient {
                 throw IOException("Скачивание TeraBox не удалось (HTTP " + status + "): " + details.take(240))
             }
             connection.inputStream.use { input ->
-                destination.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
+                temporary.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
             }
+            if (destination.exists() && !destination.delete()) {
+                throw IOException("Не удалось заменить существующий файл: " + destination.name)
+            }
+            if (!temporary.renameTo(destination)) {
+                throw IOException("Скачивание завершилось, но не удалось сохранить файл в выбранную папку.")
+            }
+        } catch (e: Exception) {
+            temporary.delete()
+            throw e
         } finally {
             connection.disconnect()
         }
