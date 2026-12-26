@@ -996,7 +996,7 @@ private fun HomeScreen(
                 Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("ПАМЯТЬ УСТРОЙСТВА", color = if (dark) Color(0xFFBCEAFF) else Color(0xFF075C91), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp, modifier = Modifier.weight(1f))
-                        Icon(Icons.Default.Storage, null, tint = if (dark) GhColors.Lime else Color(0xFF466D12))
+                        Icon(Icons.Default.Storage, null, tint = if (dark) GhColors.Lime else Color(0xFF087FBD))
                     }
                     Text(if (allFilesAccess) "Память телефона подключена" else "Подключи память телефона", color = textColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     if (allFilesAccess) {
@@ -1012,7 +1012,7 @@ private fun HomeScreen(
                         Text(formatBytes(usage.second) + " свободно", color = muted, fontSize = 11.sp)
                     } else {
                         Text("Разрешение позволит работать с Download, DCIM, Documents, Pictures и другими общими папками.", color = muted, fontSize = 12.sp)
-                        Button(onClick = onRequestAccess, colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF17200C))) {
+                        Button(onClick = onRequestAccess, colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF061627))) {
                             Icon(Icons.Default.Lock, null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(7.dp))
                             Text("Открыть доступ")
@@ -1484,7 +1484,7 @@ private fun CloudScreen(
                             enabled = !busy && config.projectUrl.isNotBlank() && config.publicKey.isNotBlank() &&
                                 email.contains("@") && password.length >= 6,
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF17200C))
+                            colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF061627))
                         ) {
                             Text(if (createAccount) "Зарегистрироваться" else "Войти")
                         }
@@ -1509,7 +1509,7 @@ private fun CloudScreen(
                             IconButton(onClick = onSignOut) { Icon(Icons.Default.Logout, "Выйти", tint = muted) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onUpload, enabled = !busy, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF17200C))) {
+                            Button(onClick = onUpload, enabled = !busy, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF061627))) {
                                 Icon(Icons.Default.Upload, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Загрузить")
@@ -1697,7 +1697,7 @@ private fun SettingsScreen(
                         onConfigSaved(SupabaseConfig(url.trim().trimEnd('/'), key.trim(), bucket.trim()))
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF17200C))
+                    colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF061627))
                 ) { Text("Сохранить настройки") }
                 OutlinedButton(
                     onClick = { onTestConnection(SupabaseConfig(url.trim().trimEnd('/'), key.trim(), bucket.trim())) },
@@ -1717,7 +1717,7 @@ private fun SettingsScreen(
                     singleLine = true,
                     placeholder = { Text("TeraBox Client ID") }
                 )
-                Text("Папка приложения в TeraBox", color = muted, fontSize = 11.sp)
+                Text("Путь приложения (замени APP_ID на выданный ID)", color = muted, fontSize = 11.sp)
                 OutlinedTextField(
                     value = teraboxPath,
                     onValueChange = { teraboxPath = it },
