@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
@@ -39,9 +40,15 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +90,8 @@ fun TeraboxScreen(
     val expired = session != null && session.expiresAt <= System.currentTimeMillis()
     val hoursLeft = session?.let { ((it.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L) / 3600000L) } ?: 0L
     val isAtRoot = directory.trimEnd('/') == rootDirectory.trimEnd('/')
+    var searchQuery by remember { mutableStateOf("") }
+    val visibleFiles = files.filter { it.name.contains(searchQuery, ignoreCase = true) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -166,6 +175,7 @@ fun TeraboxScreen(
                             onClick = when {
                                 clientId.isBlank() -> onOpenSettings
                                 !supabaseSignedIn -> onOpenSupabase
+                                expired -> onRefresh
                                 else -> onConnect
                             },
                             enabled = !busy,
@@ -179,14 +189,19 @@ fun TeraboxScreen(
                                 when {
                                     clientId.isBlank() -> "Открыть настройки"
                                     !supabaseSignedIn -> "Подключить Supabase"
-                                    expired -> "Подключить снова"
+                                    expired -> "Обновить сессию"
                                     else -> "Connect TeraBox"
                                 },
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        if (expired && clientId.isNotBlank() && supabaseSignedIn) {
+                            TextButton(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
+                                Text("Не получилось обновить? Войти заново")
+                            }
+                        }
                         Text(
-                            "Важно: TeraBox должен одобрить Open Platform-приложение и выдать Client ID / Client Secret / Private Secret. Одного обычного аккаунта TeraBox недостаточно. Папка должна содержать выданный TeraBox Assigned App ID.",
+                            "Важно: TeraBox должен одобрить Open Platform-приложение и выдать Client ID / Client Secret / Private Secret. Папка должна содержать выданный TeraBox Assigned App ID.",
                             color = muted,
                             fontSize = 10.sp
                         )
@@ -201,7 +216,7 @@ fun TeraboxScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("АККАУНТ ПОДКЛЮЧЁН", color = GhColors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                                 Text("TeraBox ID: " + session.userId.ifBlank { "подтверждён" }, color = text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("До истечения сессии примерно " + hoursLeft + " ч.", color = muted, fontSize = 10.sp)
+                                Text("Сессия продлевается автоматически при необходимости • " + hoursLeft + " ч. до обновления", color = muted, fontSize = 10.sp)
                             }
                             IconButton(onClick = onSignOut) {
                                 Icon(Icons.Default.Logout, "Отключить", tint = muted)
@@ -243,6 +258,17 @@ fun TeraboxScreen(
                     }
                 }
             }
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    placeholder = { Text("Поиск файлов в этой папке") },
+                    shape = RoundedCornerShape(15.dp)
+                )
+            }
             if (busy) {
                 item {
                     LinearProgressIndicator(
@@ -252,7 +278,7 @@ fun TeraboxScreen(
                     )
                 }
             }
-            if (files.isEmpty() && !busy) {
+            if (visibleFiles.isEmpty() && !busy) {
                 item {
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(panel).padding(22.dp),
@@ -265,7 +291,7 @@ fun TeraboxScreen(
                     }
                 }
             }
-            items(files, key = { it.path }) { file ->
+            items(visibleFiles, key = { it.path }) { file ->
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
