@@ -1,0 +1,14 @@
+GH7ST CLOUD — PROJECT STATUS
+
+Build automation:
+- GitHub Actions workflow: .github/workflows/android.yml
+- Java 17, Android SDK 35, Gradle 8.9
+- Debug APK uploaded as artifact: GH7ST-CLOUD-debug-apk
+
+Current implementation:
+- Android app foundation and Compose UI.
+- Local folder selection and file listing.
+- Cloud provider adapters and real cloud synchronization are NOT implemented yet.
+
+This workflow produces a debug APK, not a Play Store release.
+Do not commit passwords, API keys, or cloud access tokens.
