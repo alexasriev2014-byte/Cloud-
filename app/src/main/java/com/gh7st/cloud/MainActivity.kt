@@ -780,6 +780,31 @@ private fun FilesScreen(
     var deleteTarget by remember { mutableStateOf<File?>(null) }
     var actionTarget by remember { mutableStateOf<File?>(null) }
 
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                val displayName = queryDisplayName(context, uri) ?: "imported_" + System.currentTimeMillis()
+                val safeName = File(displayName).name
+                var destination = File(currentDirectory, safeName)
+                if (destination.exists()) {
+                    val dot = safeName.lastIndexOf('.')
+                    val baseName = if (dot > 0) safeName.substring(0, dot) else safeName
+                    val extension = if (dot > 0) safeName.substring(dot) else ""
+                    destination = File(currentDirectory, baseName + "_" + System.currentTimeMillis() + extension)
+                }
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    destination.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IOException("Не удалось прочитать выбранный файл")
+                onLog("Импорт файла", destination.name, true)
+                Toast.makeText(context, "Файл добавлен", Toast.LENGTH_SHORT).show()
+                onRefresh()
+            } catch (e: Exception) {
+                onLog("Ошибка импорта", e.message ?: "Файл", false)
+                Toast.makeText(context, e.message ?: "Не удалось импортировать файл", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     val root = Environment.getExternalStorageDirectory().canonicalFile
     val current = remember(currentDirectory) {
         try {
@@ -873,17 +898,7 @@ private fun FilesScreen(
                     Spacer(Modifier.width(6.dp))
                     Text("Новая папка")
                 }
-                OutlinedButton(onClick = {
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                    }
-                    try {
-                        context.startActivityForResultCompat(intent)
-                    } catch (_: Exception) {
-                        Toast.makeText(context, "Не удалось открыть выбор файла", Toast.LENGTH_SHORT).show()
-                    }
-                }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { importPicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Add, null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Добавить")
