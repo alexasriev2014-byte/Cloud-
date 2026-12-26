@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -104,7 +105,7 @@ private fun CloudApp(savedFolder: String?, onFolderPicked: (Uri) -> Unit) {
     ) { padding ->
         when (selectedTab) {
             Tab.HOME -> HomeScreen(folderUri, { folderPicker.launch(null) }, padding)
-            Tab.FILES -> FilesScreen(folderUri, refresh, { folderPicker.launch(null) }, padding)
+            Tab.FILES -> FilesScreen(folderUri, refresh, { folderPicker.launch(null) }, padding, { refresh++ })
             Tab.CLOUDS -> ProvidersScreen(padding)
             Tab.SETTINGS -> SettingsScreen(padding)
         }
@@ -169,37 +170,162 @@ private fun HomeScreen(folderUri: Uri?, onPick: () -> Unit, padding: PaddingValu
 }
 
 @Composable
-private fun FilesScreen(folderUri: Uri?, refresh: Int, onPick: () -> Unit, padding: PaddingValues) {
+private fun FilesScreen(
+    folderUri: Uri?,
+    refresh: Int,
+    onPick: () -> Unit,
+    padding: PaddingValues,
+    onChanged: () -> Unit
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val files = remember(folderUri, refresh) {
-        folderUri?.let { DocumentFile.fromTreeUri(context, it)?.listFiles()?.toList() } ?: emptyList()
+    val root = remember(folderUri) {
+        folderUri?.let { DocumentFile.fromTreeUri(context, it) }
     }
+    val navigation = remember(folderUri) { mutableStateListOf<DocumentFile>() }
+    val current = navigation.lastOrNull() ?: root
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = navigation.isNotEmpty()) {
+        navigation.removeAt(navigation.lastIndex)
+    }
+
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && current != null) {
+            try {
+                val displayName = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                    ?: "imported_file"
+                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                val target = current.createFile(mime, displayName)
+                if (target == null) {
+                    message = "Не удалось создать файл в выбранной папке"
+                } else {
+                    val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                        context.contentResolver.openOutputStream(target.uri, "w")?.use { output ->
+                            input.copyTo(output)
+                        } ?: throw IllegalStateException("Не удалось открыть файл для записи")
+                    }
+                    message = if (copied != null) "Файл добавлен: $displayName" else "Не удалось прочитать исходный файл"
+                    onChanged()
+                }
+            } catch (e: Exception) {
+                message = "Ошибка импорта: ${e.localizedMessage ?: "неизвестная ошибка"}"
+            }
+        }
+    }
+
+    val files = remember(current?.uri, refresh) {
+        current?.listFiles()?.sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { it.name?.lowercase() }) ?: emptyList()
+    }
+
     Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
-        Text("Мои файлы", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Файлы выбранной локальной папки", color = Muted)
-        Spacer(Modifier.height(16.dp))
-        if (folderUri == null) {
-            EmptyState("Папка ещё не подключена", "Выбери папку телефона, чтобы просматривать её содержимое.", "Подключить папку", onPick)
-        } else if (files.isEmpty()) {
-            EmptyState("Пока здесь пусто", "В выбранной папке пока нет файлов.", "Выбрать другую папку", onPick)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Мои файлы", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(current?.name ?: "Локальное хранилище", color = Muted)
+            }
+            if (navigation.isNotEmpty()) {
+                IconButton(onClick = { navigation.removeAt(navigation.lastIndex) }) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Назад", tint = Accent)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (root == null) {
+            EmptyState("Папка ещё не подключена", "Выбери папку телефона, чтобы управлять файлами.", "Подключить папку", onPick)
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(files.size) { index ->
-                    val file = files[index]
-                    Row(
-                        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile, null, tint = Accent)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(file.name ?: "Без названия", fontWeight = FontWeight.SemiBold)
-                            Text(if (file.isDirectory) "Папка" else formatBytes(file.length()), color = Muted, style = MaterialTheme.typography.labelSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { importPicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.FileUpload, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Импорт")
+                }
+                OutlinedButton(onClick = { showCreateFolder = true }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.CreateNewFolder, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Папка")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Элементы: ${files.size}", color = Muted, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.height(8.dp))
+            if (files.isEmpty()) {
+                EmptyState("Папка пуста", "Импортируй файл или создай новую папку.", "Импортировать файл") {
+                    importPicker.launch(arrayOf("*/*"))
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(files, key = { it.uri.toString() }) { file ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(Panel, RoundedCornerShape(14.dp))
+                                .clickable(enabled = file.isDirectory) {
+                                    navigation.add(file)
+                                }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (file.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                null,
+                                tint = if (file.isDirectory) Accent else Cyan
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name ?: "Без названия", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (file.isDirectory) "Папка • открыть" else formatBytes(file.length()),
+                                    color = Muted,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            if (file.isDirectory) Icon(Icons.Default.ChevronRight, null, tint = Muted)
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showCreateFolder) {
+        AlertDialog(
+            onDismissRequest = { showCreateFolder = false },
+            title = { Text("Новая папка") },
+            text = {
+                OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = { Text("Название папки") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val name = newFolderName.trim()
+                    if (name.isNotEmpty()) {
+                        val created = current?.createDirectory(name)
+                        message = if (created != null) "Папка создана: $name" else "Не удалось создать папку"
+                        if (created != null) onChanged()
+                    }
+                    newFolderName = ""
+                    showCreateFolder = false
+                }) { Text("Создать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateFolder = false }) { Text("Отмена") }
+            }
+        )
+    }
+
+    message?.let { text ->
+        AlertDialog(
+            onDismissRequest = { message = null },
+            title = { Text("GH7ST CLOUD") },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { message = null }) { Text("ОК") } }
+        )
     }
 }
 
