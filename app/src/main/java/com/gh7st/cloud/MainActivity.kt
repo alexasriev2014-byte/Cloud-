@@ -325,11 +325,10 @@ private fun Gh7stCloudApp(
                 )
                 val safeName = File(item.name).name
                 val output = File(outputFolder, safeName)
-                withContext(Dispatchers.IO) {
+                val refreshed = withContext(Dispatchers.IO) {
                     outputFolder.mkdirs()
                     SupabaseClient(config).download(safeName, output, active)
                 }
-                val refreshed = withContext(Dispatchers.IO) { SupabaseClient(config).download(safeName, output, active) }
                 saveSession(refreshed)
                 fileRefresh++
                 logTransfer("Скачивание из Supabase", safeName + " → Download/GH7ST CLOUD", true)
