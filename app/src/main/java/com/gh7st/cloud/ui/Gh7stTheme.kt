@@ -7,20 +7,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 object GhColors {
-    val Night = Color(0xFF0B0E12)
-    val Surface = Color(0xFF151A21)
-    val SurfaceRaised = Color(0xFF1C232D)
-    val Line = Color(0xFF29323D)
-    val Lime = Color(0xFFC4F06A)
-    val Cyan = Color(0xFF79DCE0)
-    val Text = Color(0xFFF1F4F6)
-    val Muted = Color(0xFF929DA9)
-    val Red = Color(0xFFFF7777)
+    val Night = Color(0xFF050A14)
+    val Surface = Color(0xFF0D1727)
+    val SurfaceRaised = Color(0xFF16263B)
+    val Line = Color(0xFF263D58)
+    // Kept as Lime for source compatibility; the refreshed brand uses electric blue.
+    val Lime = Color(0xFF46BFFF)
+    val Cyan = Color(0xFF83E8FF)
+    val Text = Color(0xFFF1F7FF)
+    val Muted = Color(0xFF91A6BF)
+    val Red = Color(0xFFFF718B)
     val Amber = Color(0xFFFFC66D)
-    val LightBackground = Color(0xFFF3F5F2)
+    val LightBackground = Color(0xFFF1F6FC)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightText = Color(0xFF182027)
-    val LightMuted = Color(0xFF65717D)
+    val LightText = Color(0xFF10223A)
+    val LightMuted = Color(0xFF5C718A)
 }
 
 @Composable
@@ -31,23 +32,23 @@ fun Gh7stTheme(dark: Boolean, content: @Composable () -> Unit) {
             secondary = GhColors.Cyan,
             background = GhColors.Night,
             surface = GhColors.Surface,
-            onPrimary = Color(0xFF18210B),
-            onSecondary = Color(0xFF082024),
+            onPrimary = Color(0xFF041322),
+            onSecondary = Color(0xFF06202A),
             onBackground = GhColors.Text,
             onSurface = GhColors.Text,
             error = GhColors.Red
         )
     } else {
         lightColorScheme(
-            primary = Color(0xFF466D12),
-            secondary = Color(0xFF187D83),
+            primary = Color(0xFF087FBD),
+            secondary = Color(0xFF087F9B),
             background = GhColors.LightBackground,
             surface = GhColors.LightSurface,
             onPrimary = Color.White,
             onSecondary = Color.White,
             onBackground = GhColors.LightText,
             onSurface = GhColors.LightText,
-            error = Color(0xFFB3261E)
+            error = Color(0xFFB3264B)
         )
     }
     MaterialTheme(colorScheme = scheme, content = content)
