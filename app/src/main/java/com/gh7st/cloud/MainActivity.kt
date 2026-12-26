@@ -601,6 +601,33 @@ private fun Gh7stCloudApp(
         }
     }
 
+    fun searchTeraboxFiles(query: String) {
+        val term = query.trim()
+        if (term.isBlank()) {
+            teraboxRefresh++
+            return
+        }
+        if (teraboxSession == null) return
+        scope.launch {
+            teraboxBusy = true
+            teraboxNotice = "Ищем «" + term + "» в GH7ST CLOUD…"
+            try {
+                val freshSession = ensureFreshTeraboxSession()
+                val results = withContext(Dispatchers.IO) {
+                    TeraboxClient().searchFiles(term, freshSession, teraboxRootDirectory)
+                }
+                teraboxFiles = results
+                teraboxNotice = "Найдено файлов и папок: " + results.size
+                teraboxError = false
+            } catch (e: Exception) {
+                teraboxNotice = e.message ?: "Поиск TeraBox не выполнен."
+                teraboxError = true
+            } finally {
+                teraboxBusy = false
+            }
+        }
+    }
+
     fun downloadTeraboxFile(item: TeraboxFile) {
         val active = teraboxSession ?: return
         if (!allFilesAccess) {
@@ -834,6 +861,7 @@ private fun Gh7stCloudApp(
                                     onRefresh = { teraboxRefresh++ },
                                     onUpload = { teraboxUploadPicker.launch(arrayOf("*/*")) },
                                     onDownload = { downloadTeraboxFile(it) },
+                                    onSearch = { searchTeraboxFiles(it) },
                                     onDelete = { deleteTeraboxFile(it) },
                                     onRename = { item, name -> renameTeraboxFile(item, name) },
                                     onOpenFolder = { item ->
