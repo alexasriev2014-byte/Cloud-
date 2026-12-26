@@ -85,6 +85,7 @@ fun TeraboxScreen(
     onRefresh: () -> Unit,
     onUpload: () -> Unit,
     onDownload: (TeraboxFile) -> Unit,
+    onSearch: (String) -> Unit,
     onDelete: (TeraboxFile) -> Unit,
     onRename: (TeraboxFile, String) -> Unit,
     onOpenFolder: (TeraboxFile) -> Unit,
@@ -276,7 +277,12 @@ fun TeraboxScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Default.Search, null) },
-                    placeholder = { Text("Поиск файлов в этой папке") },
+                    trailingIcon = {
+                        IconButton(onClick = { onSearch(searchQuery.trim()) }, enabled = !busy) {
+                            Icon(Icons.Default.Search, "Искать по всему GH7ST CLOUD", tint = GhColors.Cyan)
+                        }
+                    },
+                    placeholder = { Text("Поиск по всему GH7ST CLOUD") },
                     shape = RoundedCornerShape(15.dp)
                 )
             }
