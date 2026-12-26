@@ -3,6 +3,9 @@ package com.gh7st.cloud
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +38,12 @@ private val Muted = Color(0xFF9AA3B8)
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("gh7st_cloud", MODE_PRIVATE) }
+    private var allFilesAccess by mutableStateOf(hasAllFilesAccess())
+
+    override fun onResume() {
+        super.onResume()
+        allFilesAccess = hasAllFilesAccess()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +55,15 @@ class MainActivity : ComponentActivity() {
                 CloudApp(
                     savedFolder = prefs.getString("folder_uri", null),
                     savedProviders = prefs.getStringSet("connected_providers", emptySet())?.toList() ?: emptyList(),
+                    allFilesAccess = allFilesAccess,
+                    onRequestFullAccess = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            startActivity(intent)
+                        }
+                    },
                     onFolderPicked = { uri -> prefs.edit().putString("folder_uri", uri.toString()).apply() },
                     onProvidersChanged = { uris -> prefs.edit().putStringSet("connected_providers", uris.toSet()).apply() }
                 )
@@ -54,12 +72,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun hasAllFilesAccess(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+
 private enum class Tab(val label: String) {
     HOME("Главная"), FILES("Файлы"), CLOUDS("Облака"), SETTINGS("Настройки")
 }
 
 @Composable
-private fun CloudApp(savedFolder: String?, savedProviders: List<String>, onFolderPicked: (Uri) -> Unit, onProvidersChanged: (List<String>) -> Unit) {
+private fun CloudApp(savedFolder: String?, savedProviders: List<String>, allFilesAccess: Boolean, onRequestFullAccess: () -> Unit, onFolderPicked: (Uri) -> Unit, onProvidersChanged: (List<String>) -> Unit) {
     var selectedTab by remember { mutableStateOf(Tab.HOME) }
     var folderUri by remember { mutableStateOf(savedFolder?.let(Uri::parse)) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -120,8 +140,8 @@ private fun CloudApp(savedFolder: String?, savedProviders: List<String>, onFolde
         }
     ) { padding ->
         when (selectedTab) {
-            Tab.HOME -> HomeScreen(folderUri, { folderPicker.launch(null) }, padding)
-            Tab.FILES -> FilesScreen(folderUri, refresh, { folderPicker.launch(null) }, padding, { refresh++ })
+            Tab.HOME -> HomeScreen(folderUri, allFilesAccess, onRequestFullAccess, { folderPicker.launch(null) }, padding)
+            Tab.FILES -> FilesScreen(folderUri, allFilesAccess, onRequestFullAccess, refresh, { folderPicker.launch(null) }, padding, { refresh++ })
             Tab.CLOUDS -> ProvidersScreen(
                 padding = padding,
                 connectedProviders = connectedProviders,
@@ -144,7 +164,7 @@ private fun CloudApp(savedFolder: String?, savedProviders: List<String>, onFolde
 }
 
 @Composable
-private fun HomeScreen(folderUri: Uri?, onPick: () -> Unit, padding: PaddingValues) {
+private fun HomeScreen(folderUri: Uri?, allFilesAccess: Boolean, onRequestFullAccess: () -> Unit, onPick: () -> Unit, padding: PaddingValues) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val folder = remember(folderUri) { folderUri?.let { DocumentFile.fromTreeUri(context, it) } }
     val fileCount = remember(folderUri) { folder?.listFiles()?.size ?: 0 }
@@ -186,15 +206,16 @@ private fun HomeScreen(folderUri: Uri?, onPick: () -> Unit, padding: PaddingValu
         }
         item {
             SectionTitle("МОИ ХРАНИЛИЩА")
-            StorageCard("Память телефона", if (folderUri == null) "Папка не подключена" else "Папка подключена",
-                Icons.Default.Smartphone, if (folderUri == null) "Настроить" else "Подключено", onPick)
+            StorageCard("Память телефона", if (allFilesAccess) "Доступ ко всему общему хранилищу включён" else if (folderUri == null) "Нужен доступ к памяти" else "Подключена одна папка",
+                Icons.Default.Smartphone, if (allFilesAccess) "Активно" else "Разрешить", if (allFilesAccess) onPick else onRequestFullAccess)
             Spacer(Modifier.height(10.dp))
             StorageCard("Облачные провайдеры", "Google Drive, OneDrive, Dropbox, R2, TeraBox",
                 Icons.Default.Cloud, "Добавить позже", {})
         }
         item {
             SectionTitle("БЫСТРЫЕ ДЕЙСТВИЯ")
-            ActionRow("Подключить папку телефона", "Выбрать папку через системный проводник", Icons.Default.CreateNewFolder, onPick)
+            ActionRow("Доступ ко всей памяти", "Download, DCIM, Documents, Pictures и другие общие папки", Icons.Default.FolderOpen, onRequestFullAccess)
+            ActionRow("Подключить отдельную папку", "Выбрать папку через системный проводник", Icons.Default.CreateNewFolder, onPick)
         }
         item { Text("GH7ST CLOUD • v0.3.0", color = Muted, style = MaterialTheme.typography.labelSmall) }
     }
@@ -203,14 +224,17 @@ private fun HomeScreen(folderUri: Uri?, onPick: () -> Unit, padding: PaddingValu
 @Composable
 private fun FilesScreen(
     folderUri: Uri?,
+    allFilesAccess: Boolean,
+    onRequestFullAccess: () -> Unit,
     refresh: Int,
     onPick: () -> Unit,
     padding: PaddingValues,
     onChanged: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val root = remember(folderUri) {
-        folderUri?.let { DocumentFile.fromTreeUri(context, it) }
+    val root = remember(folderUri, allFilesAccess) {
+        if (allFilesAccess) DocumentFile.fromFile(Environment.getExternalStorageDirectory())
+        else folderUri?.let { DocumentFile.fromTreeUri(context, it) }
     }
     val navigation = remember(folderUri) { mutableStateListOf<DocumentFile>() }
     val current = navigation.lastOrNull() ?: root
@@ -265,8 +289,16 @@ private fun FilesScreen(
         }
         Spacer(Modifier.height(12.dp))
         if (root == null) {
-            EmptyState("Папка ещё не подключена", "Выбери папку телефона, чтобы управлять файлами.", "Подключить папку", onPick)
+            EmptyState("Память ещё не подключена", "Разреши доступ ко всему общему хранилищу или выбери отдельную папку.", "Доступ ко всей памяти", onRequestFullAccess)
         } else {
+            if (!allFilesAccess) {
+                OutlinedButton(onClick = onRequestFullAccess, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.LockOpen, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Открыть доступ ко всей памяти")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { importPicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.FileUpload, null)
