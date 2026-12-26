@@ -42,7 +42,7 @@ TeraBox requires an approved Open Platform application. A personal TeraBox login
 
 The Edge Function checks the signed-in Supabase user and exchanges the one-time TeraBox code on the server. The TeraBox Client Secret and Private Secret are never bundled in the APK. Do not paste those secrets into app settings, chat, or source files.
 
-TeraBox Open Platform access tokens are short-lived (the official documentation currently specifies about 2 days). When the session expires, reconnect the account. The TeraBox app folder is isolated under the Open Platform path configured in the app.
+TeraBox Open Platform access tokens are short-lived (the official documentation currently specifies about 2 days). When the session expires, reconnect the account. The TeraBox app folder must use the namespace assigned by TeraBox, in the form `/From: Other Device/App Name - Assigned App ID/`. Replace the APP_ID placeholder in Settings → TeraBox with the exact App ID TeraBox issued; do not guess this value.
 
 ## Known limits
 - TeraBox Open Platform access is available only after TeraBox approves the app and issues credentials. This repository cannot manufacture those credentials or bypass provider approval.
