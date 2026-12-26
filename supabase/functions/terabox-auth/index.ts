@@ -39,10 +39,13 @@ Deno.serve(async (request: Request) => {
     if (userError || !userData.user) return reply(401, { error: "Supabase session is invalid." });
 
     const input = await request.json();
-    const code = typeof input.code === "string" ? input.code.trim() : "";
+    const action = typeof input.action === "string" ? input.action : "exchange_code";
     const requestedClientId = typeof input.client_id === "string" ? input.client_id.trim() : "";
-    if (!code || !requestedClientId || requestedClientId !== clientId) {
-      return reply(400, { error: "The TeraBox authorization code or Client ID is invalid." });
+    if (requestedClientId !== clientId) {
+      return reply(400, { error: "The TeraBox Client ID does not match the server configuration." });
+    }
+    if (action !== "exchange_code" && action !== "refresh") {
+      return reply(400, { error: "Unsupported TeraBox action." });
     }
 
     const timestamp = Math.floor(Date.now() / 1000).toString();
@@ -50,15 +53,33 @@ Deno.serve(async (request: Request) => {
       .update(clientId + "_" + timestamp + "_" + clientSecret + "_" + privateSecret)
       .digest("hex");
 
-    const tokenBody = new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      grant_type: "authorization_code",
-      code,
-      timestamp,
-      sign,
-    });
-    const tokenResponse = await fetch("https://www.terabox.com/oauth/gettoken", {
+    let tokenUrl: string;
+    let tokenBody: URLSearchParams;
+    if (action === "refresh") {
+      const refreshToken = typeof input.refresh_token === "string" ? input.refresh_token.trim() : "";
+      if (!refreshToken) return reply(400, { error: "TeraBox refresh token is missing." });
+      tokenUrl = "https://www.terabox.com/oauth/refreshtoken";
+      tokenBody = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        timestamp,
+        sign,
+      });
+    } else {
+      const code = typeof input.code === "string" ? input.code.trim() : "";
+      if (!code) return reply(400, { error: "TeraBox authorization code is missing." });
+      tokenUrl = "https://www.terabox.com/oauth/gettoken";
+      tokenBody = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "authorization_code",
+        code,
+        timestamp,
+        sign,
+      });
+    }
+    const tokenResponse = await fetch(tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" },
       body: tokenBody,
