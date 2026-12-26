@@ -340,6 +340,49 @@ class TeraboxClient {
         )
     }
 
+    /** Search only within the assigned GH7ST CLOUD folder namespace. */
+    fun searchFiles(query: String, session: TeraboxSession, rootDirectory: String): List<TeraboxFile> {
+        val term = query.trim()
+        if (term.isBlank()) return emptyList()
+        if (session.expiresAt <= System.currentTimeMillis()) {
+            throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
+        }
+        val root = rootDirectory.trim().replace("\\", "/").trimEnd('/') + "/"
+        if (!root.startsWith("/From: Other Device/") ||
+            root.split('/').any { it == "." || it == ".." }
+        ) throw IOException("Проверь назначенную папку GH7ST CLOUD в настройках.")
+        val url = base(session.apiDomain) + "/openapi/api/search?access_tokens=" +
+            encode(session.accessToken) + "&key=" + encode(term) +
+            "&page=1&num=100&desc=1&recursion=1"
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 45000
+            setRequestProperty("Accept", "application/json")
+        }
+        val json = try { readJson(connection) } finally { connection.disconnect() }
+        val rows = json.optJSONArray("list") ?: json.optJSONArray("info") ?: JSONArray()
+        val results = ArrayList<TeraboxFile>(rows.length())
+        for (index in 0 until rows.length()) {
+            val item = rows.optJSONObject(index) ?: continue
+            val name = item.optString("server_filename").ifBlank { item.optString("filename") }
+            val path = item.optString("path").replace("\\", "/")
+            if (name.isBlank() || !path.startsWith(root) ||
+                path.split('/').any { it == "." || it == ".." }
+            ) continue
+            results += TeraboxFile(
+                name = name,
+                path = path,
+                sizeBytes = item.optLong("size", 0L),
+                isDirectory = item.optInt("isdir", 0) == 1,
+                fsId = item.optString("fs_id"),
+                modifiedAt = item.optLong("server_mtime", item.optLong("mtime", 0L)) * 1000L,
+                category = item.optInt("category", 0)
+            )
+        }
+        return results
+    }
+
     /** Rename or delete a file inside this app's TeraBox namespace. */
     private fun manageFile(file: TeraboxFile, operation: String, newName: String?, session: TeraboxSession) {
         if (session.expiresAt <= System.currentTimeMillis()) {
