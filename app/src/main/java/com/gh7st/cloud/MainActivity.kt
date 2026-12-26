@@ -166,8 +166,11 @@ private fun CloudApp(savedFolder: String?, savedProviders: List<String>, allFile
 @Composable
 private fun HomeScreen(folderUri: Uri?, allFilesAccess: Boolean, onRequestFullAccess: () -> Unit, onPick: () -> Unit, padding: PaddingValues) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val folder = remember(folderUri) { folderUri?.let { DocumentFile.fromTreeUri(context, it) } }
-    val fileCount = remember(folderUri) { folder?.listFiles()?.size ?: 0 }
+    val folder = remember(folderUri, allFilesAccess) {
+        if (allFilesAccess) DocumentFile.fromFile(Environment.getExternalStorageDirectory())
+        else folderUri?.let { DocumentFile.fromTreeUri(context, it) }
+    }
+    val fileCount = remember(folderUri, allFilesAccess) { folder?.listFiles()?.size ?: 0 }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),
@@ -200,8 +203,8 @@ private fun HomeScreen(folderUri: Uri?, allFilesAccess: Boolean, onRequestFullAc
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Источники", if (folderUri == null) "0 / 1" else "1 / 1", Icons.Default.Storage, Modifier.weight(1f))
-                StatCard("Файлы в папке", fileCount.toString(), Icons.Default.InsertDriveFile, Modifier.weight(1f))
+                StatCard("Источники", if (allFilesAccess) "Полный доступ" else if (folderUri == null) "0 / 1" else "1 / 1", Icons.Default.Storage, Modifier.weight(1f))
+                StatCard("Элементы памяти", fileCount.toString(), Icons.Default.InsertDriveFile, Modifier.weight(1f))
             }
         }
         item {
@@ -483,7 +486,7 @@ private fun SettingsScreen(padding: PaddingValues) {
             })
         }
         ProviderRow("Безопасность", "Не публикуй токены облачных аккаунтов в GitHub", "Важно", Icons.Default.Shield)
-        ProviderRow("Версия", "GH7ST CLOUD Android", "0.3.0", Icons.Default.Info)
+        ProviderRow("Версия", "GH7ST CLOUD Android", "0.4.0", Icons.Default.Info)
         Text("Эти настройки сохраняются на устройстве. Реальная передача файлов в облака ещё не включена: нужны официальные API и авторизация каждого сервиса.", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
 }
