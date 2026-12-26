@@ -267,33 +267,46 @@ class TeraboxClient {
         val blockList = JSONArray()
         chunks.forEach { blockList.put(it.md5) }
 
-        val precreate = postForm(
-            base(session.apiDomain) + "/openapi/api/precreate?access_tokens=" + encode(session.accessToken),
-            mapOf("autoinit" to "1", "block_list" to blockList.toString(), "path" to remotePath)
-        )
-        val uploadId = precreate.optString("uploadid")
-        if (uploadId.isBlank()) throw IOException("TeraBox не подготовил загрузку файла.")
+        var finalPath = remotePath
+        var uploadId = ""
+        for (attempt in 0..30) {
+            val precreate = postForm(
+                base(session.apiDomain) + "/openapi/api/precreate?access_tokens=" + encode(session.accessToken),
+                mapOf("autoinit" to "1", "block_list" to blockList.toString(), "path" to finalPath)
+            )
+            uploadId = precreate.optString("uploadid")
+            if (uploadId.isNotBlank()) break
+            if (precreate.optInt("return_type", 0) != 2 || attempt == 30) {
+                throw IOException("TeraBox не подготовил загрузку файла: " + precreate.optString("show_msg"))
+            }
+            val dot = safeName.lastIndexOf('.')
+            val stem = if (dot > 0) safeName.substring(0, dot) else safeName
+            val suffix = " (" + (attempt + 2) + ")"
+            val renamed = if (dot > 0) stem + suffix + safeName.substring(dot) else safeName + suffix
+            finalPath = (if (parent == "/") "" else parent) + "/" + renamed
+        }
+        if (uploadId.isBlank()) throw IOException("Не удалось выбрать свободное имя файла в TeraBox.")
 
         chunks.forEachIndexed { index, chunk ->
-            uploadChunk(file, chunk, index, remotePath, uploadId, session)
+            uploadChunk(file, chunk, index, finalPath, uploadId, session)
         }
 
         val created = postForm(
             base(session.apiDomain) + "/openapi/api/create?access_tokens=" + encode(session.accessToken),
             mapOf(
-                "path" to remotePath,
+                "path" to finalPath,
                 "size" to file.length().toString(),
                 "uploadid" to uploadId,
                 "block_list" to blockList.toString(),
                 "rtype" to "1"
             )
         )
-        if (created.optString("path").isNotBlank() && created.optString("path") != remotePath) {
+        if (created.optString("path").isNotBlank() && created.optString("path") != finalPath) {
             throw IOException("TeraBox изменил путь файла при сохранении.")
         }
         return TeraboxFile(
             name = safeName,
-            path = remotePath,
+            path = finalPath,
             sizeBytes = file.length(),
             isDirectory = false,
             fsId = created.optString("fs_id"),
