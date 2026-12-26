@@ -643,6 +643,7 @@ private fun Gh7stCloudApp(
                         allFilesAccess = allFilesAccess,
                         config = config,
                         session = session,
+                        teraboxSession = teraboxSession,
                         onRequestAccess = onRequestStorageAccess,
                         onNavigate = { tab = it },
                         onRefresh = { fileRefresh++ }
@@ -893,7 +894,7 @@ private fun AppHeader(tab: AppTab, dark: Boolean) {
             Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(GhColors.Lime),
             contentAlignment = Alignment.Center
         ) {
-            Text("G", color = Color(0xFF17200C), fontSize = 25.sp, fontWeight = FontWeight.Black)
+            Icon(Icons.Default.Cloud, contentDescription = null, tint = Color(0xFF061627), modifier = Modifier.size(25.dp))
         }
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
@@ -912,6 +913,7 @@ private fun HomeScreen(
     allFilesAccess: Boolean,
     config: SupabaseConfig,
     session: SupabaseSession?,
+    teraboxSession: TeraboxSession?,
     onRequestAccess: () -> Unit,
     onNavigate: (AppTab) -> Unit,
     onRefresh: () -> Unit
@@ -935,19 +937,19 @@ private fun HomeScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("ТВОЁ ПРОСТРАНСТВО.", color = textColor, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.6).sp)
-                Text("Файлы. Облака. Полный контроль.", color = muted, fontSize = 13.sp)
+                Text("ТВОЁ ЛИЧНОЕ ОБЛАКО.", color = textColor, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.6).sp)
+                Text("Файлы. Два облака. Один центр управления.", color = muted, fontSize = 13.sp)
             }
         }
         item {
             Card(
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = if (dark) Color(0xFF1D2A22) else Color(0xFFE4EED8)),
+                colors = CardDefaults.cardColors(containerColor = if (dark) Color(0xFF102A45) else Color(0xFFDFF0FF)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("ЛОКАЛЬНОЕ ХРАНИЛИЩЕ", color = if (dark) Color(0xFFD7F3A4) else Color(0xFF34521A), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp, modifier = Modifier.weight(1f))
+                        Text("ПАМЯТЬ УСТРОЙСТВА", color = if (dark) Color(0xFFBCEAFF) else Color(0xFF075C91), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp, modifier = Modifier.weight(1f))
                         Icon(Icons.Default.Storage, null, tint = if (dark) GhColors.Lime else Color(0xFF466D12))
                     }
                     Text(if (allFilesAccess) "Память телефона подключена" else "Подключи память телефона", color = textColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -958,8 +960,8 @@ private fun HomeScreen(
                             Spacer(Modifier.width(7.dp))
                             Text("использовано из " + formatBytes(usage.first), color = muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
                         }
-                        Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(if (dark) Color(0xFF3B493C) else Color(0xFFC8D7B6))) {
-                            Box(Modifier.fillMaxWidth(usage.third.coerceIn(0f, 1f)).height(8.dp).clip(CircleShape).background(if (dark) GhColors.Lime else Color(0xFF466D12)))
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(if (dark) Color(0xFF244664) else Color(0xFFC4E2F6))) {
+                            Box(Modifier.fillMaxWidth(usage.third.coerceIn(0f, 1f)).height(8.dp).clip(CircleShape).background(if (dark) GhColors.Lime else Color(0xFF087FBD)))
                         }
                         Text(formatBytes(usage.second) + " свободно", color = muted, fontSize = 11.sp)
                     } else {
@@ -976,7 +978,7 @@ private fun HomeScreen(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard("Свободно", if (usage.second > 0L) formatBytes(usage.second) else "—", Icons.Default.Storage, dark, Modifier.weight(1f))
-                MetricCard("Supabase", if (session != null) "Онлайн" else if (config.projectUrl.isBlank()) "Не настроен" else "Не выполнен вход", Icons.Default.Cloud, dark, Modifier.weight(1f))
+                MetricCard("Подключено облаков", ((if (session != null) 1 else 0) + (if (teraboxSession != null) 1 else 0)).toString() + " / 2", Icons.Default.Cloud, dark, Modifier.weight(1f))
             }
         }
         item {
@@ -992,17 +994,17 @@ private fun HomeScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("СОСТОЯНИЕ ОБЛАКА", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp, modifier = Modifier.weight(1f))
-                        Icon(Icons.Default.CloudDone, null, tint = if (session != null) GhColors.Lime else muted)
+                        Icon(Icons.Default.CloudDone, null, tint = if (session != null || teraboxSession != null) GhColors.Lime else muted)
                     }
                     Text(
                         when {
-                            session != null -> "Аккаунт подключён"
-                            config.projectUrl.isBlank() -> "Добавь ключи Supabase в настройках"
-                            else -> "Настройки готовы — осталось войти"
+                            session != null || teraboxSession != null -> "Есть подключённые облака"
+                            config.projectUrl.isBlank() -> "Настрой Supabase или TeraBox"
+                            else -> "Подключи Supabase и TeraBox"
                         },
                         color = textColor, fontWeight = FontWeight.SemiBold, fontSize = 15.sp
                     )
-                    Text("Передачи запускаются вручную. Фоновые правила синхронизации пока не включены.", color = muted, fontSize = 12.sp)
+                    Text("Файлы передаются вручную. Синхронизация в фоне пока отключена.", color = muted, fontSize = 12.sp)
                     TextButton(onClick = { onNavigate(AppTab.SETTINGS) }) { Text("Настроить подключение") }
                 }
             }
