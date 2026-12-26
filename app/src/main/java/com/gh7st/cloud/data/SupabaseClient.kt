@@ -1,5 +1,6 @@
 package com.gh7st.cloud.data
 
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -42,6 +43,22 @@ class SupabaseClient(private val config: SupabaseConfig) {
         val lowered = config.publicKey.lowercase()
         require(!lowered.startsWith("sb_secret_") && !lowered.contains("service_role")) {
             "Секретный service_role key нельзя использовать в Android-приложении. Нужен publishable/anon key."
+        }
+        val jwtParts = config.publicKey.split(".")
+        if (jwtParts.size == 3) {
+            try {
+                val payload = String(
+                    Base64.decode(jwtParts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING),
+                    Charsets.UTF_8
+                )
+                require(JSONObject(payload).optString("role") != "service_role") {
+                    "service_role key запрещён в Android-приложении. Используй anon/publishable key."
+                }
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (_: Exception) {
+                // Non-JWT publishable keys are validated by the Supabase endpoint itself.
+            }
         }
         require(config.bucket.isNotBlank() && !config.bucket.contains("/")) { "Проверь название Storage bucket." }
     }
