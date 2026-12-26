@@ -131,6 +131,16 @@ class TeraboxClient {
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
+    private fun safeAppDirectory(directory: String): String {
+        val path = directory.trim().replace("\\", "/").trimEnd('/')
+        if (!path.startsWith("/From: Other Device/") ||
+            path.split('/').any { it == "." || it == ".." }
+        ) {
+            throw IOException("Путь должен находиться внутри папки приложения TeraBox: /From: Other Device/App Name - Assigned App ID/")
+        }
+        return path
+    }
+
     private fun base(domain: String): String {
         val value = domain.trim().trimEnd('/')
         require(value.isNotBlank()) { "TeraBox API-домен не получен. Переподключи аккаунт." }
@@ -184,7 +194,7 @@ class TeraboxClient {
         if (session.expiresAt <= System.currentTimeMillis()) {
             throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
         }
-        val dir = directory.trim().ifBlank { "/" }
+        val dir = safeAppDirectory(directory)
         val url = base(session.apiDomain) + "/openapi/api/list?access_tokens=" + encode(session.accessToken) +
             "&dir=" + encode(dir) + "&num=100&page=" + page.coerceAtLeast(1) + "&order=name&desc=0"
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -218,7 +228,11 @@ class TeraboxClient {
         if (session.expiresAt <= System.currentTimeMillis()) {
             throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
         }
-        val targets = JSONArray().put(file.path).toString()
+        val safeFilePath = file.path.trim().replace("\\", "/")
+        if (!safeFilePath.startsWith("/From: Other Device/") || safeFilePath.split('/').any { it == "." || it == ".." }) {
+            throw IOException("Файл находится вне папки приложения TeraBox.")
+        }
+        val targets = JSONArray().put(safeFilePath).toString()
         val metaUrl = base(session.apiDomain) + "/openapi/api/filemetas?access_tokens=" +
             encode(session.accessToken) + "&target=" + encode(targets) + "&dlink=1"
         val metaConnection = (URL(metaUrl).openConnection() as HttpURLConnection).apply {
@@ -261,7 +275,7 @@ class TeraboxClient {
         }
         val safeName = file.name.replace("/", "_").replace("\\", "_").trim()
         if (safeName.isBlank() || safeName == "." || safeName == "..") throw IOException("Некорректное имя файла.")
-        val parent = directory.trim().trimEnd('/').ifBlank { "/" }
+        val parent = safeAppDirectory(directory)
         val remotePath = (if (parent == "/") "" else parent) + "/" + safeName
         val chunks = makeChunks(file)
         val blockList = JSONArray()
