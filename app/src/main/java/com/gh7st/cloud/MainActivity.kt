@@ -548,6 +548,54 @@ private fun Gh7stCloudApp(
         }
     }
 
+    fun deleteTeraboxFile(item: TeraboxFile) {
+        if (teraboxSession == null) return
+        scope.launch {
+            teraboxBusy = true
+            teraboxNotice = "Удаляем " + item.name + "…"
+            try {
+                val freshSession = ensureFreshTeraboxSession()
+                withContext(Dispatchers.IO) {
+                    TeraboxClient().delete(item, freshSession)
+                }
+                logTransfer("Удаление из TeraBox", item.name, true)
+                teraboxNotice = "Удалено из TeraBox: " + item.name
+                teraboxError = false
+                teraboxRefresh++
+            } catch (e: Exception) {
+                logTransfer("Ошибка удаления TeraBox", item.name, false)
+                teraboxNotice = e.message ?: "Не удалось удалить файл."
+                teraboxError = true
+            } finally {
+                teraboxBusy = false
+            }
+        }
+    }
+
+    fun renameTeraboxFile(item: TeraboxFile, newName: String) {
+        if (teraboxSession == null) return
+        scope.launch {
+            teraboxBusy = true
+            teraboxNotice = "Переименовываем " + item.name + "…"
+            try {
+                val freshSession = ensureFreshTeraboxSession()
+                withContext(Dispatchers.IO) {
+                    TeraboxClient().rename(item, newName, freshSession)
+                }
+                logTransfer("Переименование в TeraBox", item.name + " → " + newName, true)
+                teraboxNotice = "Новое имя: " + newName
+                teraboxError = false
+                teraboxRefresh++
+            } catch (e: Exception) {
+                logTransfer("Ошибка переименования TeraBox", item.name, false)
+                teraboxNotice = e.message ?: "Не удалось переименовать файл."
+                teraboxError = true
+            } finally {
+                teraboxBusy = false
+            }
+        }
+    }
+
     fun downloadTeraboxFile(item: TeraboxFile) {
         val active = teraboxSession ?: return
         if (!allFilesAccess) {
@@ -771,6 +819,8 @@ private fun Gh7stCloudApp(
                                     onRefresh = { teraboxRefresh++ },
                                     onUpload = { teraboxUploadPicker.launch(arrayOf("*/*")) },
                                     onDownload = { downloadTeraboxFile(it) },
+                                    onDelete = { deleteTeraboxFile(it) },
+                                    onRename = { item, name -> renameTeraboxFile(item, name) },
                                     onOpenFolder = { item ->
                                         val root = teraboxRootDirectory.trimEnd('/') + "/"
                                         if (item.path.startsWith(root)) {
