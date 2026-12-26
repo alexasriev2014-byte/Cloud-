@@ -36,6 +36,16 @@ data class CloudObject(
 class SupabaseClient(private val config: SupabaseConfig) {
     private val base = config.projectUrl.trim().trimEnd('/')
 
+    init {
+        require(base.startsWith("https://")) { "Укажи корректный HTTPS Project URL Supabase." }
+        require(config.publicKey.isNotBlank()) { "Не указан public/anon key Supabase." }
+        val lowered = config.publicKey.lowercase()
+        require(!lowered.startsWith("sb_secret_") && !lowered.contains("service_role")) {
+            "Секретный service_role key нельзя использовать в Android-приложении. Нужен publishable/anon key."
+        }
+        require(config.bucket.isNotBlank() && !config.bucket.contains("/")) { "Проверь название Storage bucket." }
+    }
+
     private fun encoded(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
@@ -198,13 +208,27 @@ class SupabaseClient(private val config: SupabaseConfig) {
     fun download(objectName: String, destination: File, sessionInput: SupabaseSession): SupabaseSession {
         val session = validSession(sessionInput)
         val objectPath = (session.userId + "/" + objectName).split("/").joinToString("/") { part -> encoded(part) }
-        val bytes = request(
-            "GET",
-            "/storage/v1/object/" + encoded(config.bucket) + "/" + objectPath,
-            accessToken = session.accessToken
-        )
+        val url = URL(base + "/storage/v1/object/" + encoded(config.bucket) + "/" + objectPath)
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 120000
+            setRequestProperty("apikey", config.publicKey)
+            setRequestProperty("Authorization", "Bearer " + session.accessToken)
+        }
         destination.parentFile?.mkdirs()
-        destination.outputStream().use { it.write(bytes) }
+        try {
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val details = connection.errorStream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+                throw IOException("Скачивание не прошло (HTTP " + status + "): " + details.take(400))
+            }
+            connection.inputStream.use { input ->
+                destination.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+            }
+        } finally {
+            connection.disconnect()
+        }
         return session
     }
 }
