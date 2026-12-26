@@ -648,18 +648,28 @@ private fun Gh7stCloudApp(
                     cached = withContext(Dispatchers.IO) {
                         val name = File(queryDisplayName(context, uri) ?: "gh7st_upload_" + System.currentTimeMillis()).name
                         val target = File(context.cacheDir, "terabox_" + System.currentTimeMillis() + "_" + name)
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            target.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
-                        } ?: throw IOException("Не удалось прочитать выбранный файл.")
-                        if (target.length() > 1024L * 1024L * 1024L) {
+                        try {
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                target.outputStream().use { output ->
+                                    val buffer = ByteArray(128 * 1024)
+                                    var total = 0L
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                        if (total > 1024L * 1024L * 1024L) {
+                                            throw IOException("Пока ограничим один файл 1 ГБ, чтобы не заполнить кэш телефона.")
+                                        }
+                                        output.write(buffer, 0, count)
+                                    }
+                                }
+                            } ?: throw IOException("Не удалось прочитать выбранный файл.")
+                            if (target.length() == 0L) throw IOException("Пустой файл нельзя загрузить.")
+                            target
+                        } catch (e: Exception) {
                             target.delete()
-                            throw IOException("Пока ограничим один файл 1 ГБ, чтобы не заполнить кэш телефона.")
+                            throw e
                         }
-                        if (target.length() == 0L) {
-                            target.delete()
-                            throw IOException("Пустой файл нельзя загрузить.")
-                        }
-                        target
                     }
                     val freshSession = ensureFreshTeraboxSession()
                     val uploaded = withContext(Dispatchers.IO) {
