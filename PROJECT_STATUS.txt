@@ -24,7 +24,7 @@ Not yet verified:
 - Device-specific Android behavior on physical phones.
 
 Known limitations:
-- TeraBox OAuth tokens expire; reconnect when expired.
+- TeraBox access tokens are renewed automatically through the secured server function; reauthorize when the refresh token expires (about 30 days).
 - Cloud transfers are manual; no background synchronization or conflict resolution.
 - Supabase listing shows the first 100 objects.
 - Protected Android app-private folders remain inaccessible without platform/root privileges.
