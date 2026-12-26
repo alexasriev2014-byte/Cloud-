@@ -255,7 +255,12 @@ private fun Gh7stCloudApp(
     var cloudProvider by remember { mutableStateOf("terabox") }
     var teraboxClientId by remember { mutableStateOf(prefs.getString("terabox_client_id", "") ?: "") }
     var teraboxRootDirectory by remember { mutableStateOf(prefs.getString("terabox_root_directory", DEFAULT_TERABOX_ROOT) ?: DEFAULT_TERABOX_ROOT) }
-    var teraboxDirectory by remember(teraboxRootDirectory) { mutableStateOf(teraboxRootDirectory) }
+    var teraboxDirectory by remember(teraboxRootDirectory) {
+        val normalizedRoot = teraboxRootDirectory.trimEnd('/') + "/"
+        val savedDirectory = (prefs.getString("terabox_directory", normalizedRoot) ?: normalizedRoot)
+            .trimEnd('/') + "/"
+        mutableStateOf(if (savedDirectory.startsWith(normalizedRoot)) savedDirectory else normalizedRoot)
+    }
     var teraboxSession by remember { mutableStateOf(secureStore.get("terabox_session")?.let { decodeTeraboxSession(it) }) }
     var teraboxFiles by remember { mutableStateOf<List<TeraboxFile>>(emptyList()) }
     var teraboxBusy by remember { mutableStateOf(false) }
