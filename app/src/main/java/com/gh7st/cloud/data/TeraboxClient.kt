@@ -1,0 +1,372 @@
+package com.gh7st.cloud.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+
+data class TeraboxSession(
+    val accessToken: String,
+    val refreshToken: String,
+    val userId: String,
+    val apiDomain: String,
+    val uploadDomain: String,
+    val expiresAt: Long
+)
+
+data class TeraboxFile(
+    val name: String,
+    val path: String,
+    val sizeBytes: Long,
+    val isDirectory: Boolean,
+    val fsId: String,
+    val modifiedAt: Long,
+    val category: Int
+)
+
+/**
+ * Exchanges a one-time TeraBox OAuth code through a Supabase Edge Function.
+ * TeraBox client_secret/private_secret never leave the server.
+ */
+object TeraboxAuthProxy {
+    fun exchangeCode(
+        code: String,
+        clientId: String,
+        config: SupabaseConfig,
+        supabaseSession: SupabaseSession
+    ): TeraboxSession {
+        require(code.isNotBlank()) { "TeraBox не вернул код авторизации." }
+        require(clientId.isNotBlank()) { "Укажи TeraBox Client ID в настройках." }
+        require(config.projectUrl.startsWith("https://")) { "Сначала настрой HTTPS Project URL Supabase." }
+        require(config.publicKey.isNotBlank()) { "Сначала укажи публичный ключ Supabase." }
+
+        val endpoint = URL(config.projectUrl.trimEnd('/') + "/functions/v1/terabox-auth")
+        val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 45000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("apikey", config.publicKey)
+            setRequestProperty("Authorization", "Bearer " + supabaseSession.accessToken)
+        }
+        val body = JSONObject().put("code", code).put("client_id", clientId).toString()
+        try {
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+            if (status !in 200..299) {
+                val message = try { JSONObject(raw).optString("error") } catch (_: Exception) { raw }
+                throw IOException("TeraBox OAuth-сервер (HTTP " + status + "): " + message.take(240))
+            }
+            val root = JSONObject(raw)
+            val data = root.optJSONObject("data") ?: root
+            val access = data.optString("access_token")
+            val refresh = data.optString("refresh_token")
+            val apiDomain = data.optString("api_domain")
+            val uploadDomain = data.optString("upload_domain", apiDomain)
+            if (access.isBlank() || apiDomain.isBlank()) {
+                throw IOException(root.optString("error", "TeraBox не вернул токен или API-домен."))
+            }
+            val expiresIn = data.optLong("expires_in", 172800L).coerceAtLeast(60L)
+            return TeraboxSession(
+                accessToken = access,
+                refreshToken = refresh,
+                userId = data.optString("user_id"),
+                apiDomain = apiDomain,
+                uploadDomain = uploadDomain.ifBlank { apiDomain },
+                expiresAt = System.currentTimeMillis() + expiresIn * 1000L
+            )
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+/** Official TeraBox Open Platform client. Uses the account-specific API domains from tokeninfo. */
+class TeraboxClient {
+    private data class Chunk(val offset: Long, val length: Long, val md5: String)
+
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    private fun base(domain: String): String {
+        val value = domain.trim().trimEnd('/')
+        require(value.isNotBlank()) { "TeraBox API-домен не получен. Переподключи аккаунт." }
+        return if (value.startsWith("https://")) value else "https://" + value
+    }
+
+    private fun readJson(connection: HttpURLConnection): JSONObject {
+        val status = connection.responseCode
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+        val raw = stream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+        if (status !in 200..299) {
+            throw IOException("TeraBox HTTP " + status + ": " + raw.take(300))
+        }
+        val json = JSONObject(raw)
+        val errno = json.optInt("errno", 0)
+        if (errno != 0) {
+            val message = json.optString("show_msg").ifBlank { json.optString("errmsg") }
+            throw IOException("TeraBox error " + errno + if (message.isBlank()) "" else ": " + message)
+        }
+        return json
+    }
+
+    private fun formBody(values: Map<String, String>): ByteArray =
+        values.entries.joinToString("&") { encode(it.key) + "=" + encode(it.value) }
+            .toByteArray(Charsets.UTF_8)
+
+    private fun postForm(url: String, values: Map<String, String>): JSONObject {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 60000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val body = formBody(values)
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.outputStream.use { it.write(body) }
+            return readJson(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun listFiles(session: TeraboxSession, directory: String, page: Int = 1): List<TeraboxFile> {
+        if (session.expiresAt <= System.currentTimeMillis()) {
+            throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
+        }
+        val dir = directory.trim().ifBlank { "/" }
+        val url = base(session.apiDomain) + "/openapi/api/list?access_tokens=" + encode(session.accessToken) +
+            "&dir=" + encode(dir) + "&num=100&page=" + page.coerceAtLeast(1) + "&order=name&desc=0"
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 45000
+            setRequestProperty("Accept", "application/json")
+        }
+        val json = try { readJson(connection) } finally { connection.disconnect() }
+        val rows = json.optJSONArray("info") ?: json.optJSONArray("list") ?: JSONArray()
+        val result = ArrayList<TeraboxFile>(rows.length())
+        for (index in 0 until rows.length()) {
+            val item = rows.optJSONObject(index) ?: continue
+            val name = item.optString("server_filename").ifBlank { item.optString("filename") }
+            val path = item.optString("path")
+            if (name.isBlank() || path.isBlank()) continue
+            result += TeraboxFile(
+                name = name,
+                path = path,
+                sizeBytes = item.optLong("size", 0L),
+                isDirectory = item.optInt("isdir", 0) == 1,
+                fsId = item.optString("fs_id"),
+                modifiedAt = item.optLong("server_mtime", item.optLong("mtime", 0L)) * 1000L,
+                category = item.optInt("category", 0)
+            )
+        }
+        return result
+    }
+
+    fun download(file: TeraboxFile, destination: File, session: TeraboxSession) {
+        if (session.expiresAt <= System.currentTimeMillis()) {
+            throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
+        }
+        val targets = JSONArray().put(file.path).toString()
+        val metaUrl = base(session.apiDomain) + "/openapi/api/filemetas?access_tokens=" +
+            encode(session.accessToken) + "&target=" + encode(targets) + "&dlink=1"
+        val metaConnection = (URL(metaUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 45000
+            setRequestProperty("Accept", "application/json")
+        }
+        val meta = try { readJson(metaConnection) } finally { metaConnection.disconnect() }
+        val entry = meta.optJSONArray("info")?.optJSONObject(0)
+            ?: throw IOException("TeraBox не вернул сведения о файле.")
+        val link = entry.optString("dlink")
+        if (!link.startsWith("https://")) throw IOException("TeraBox вернул некорректную ссылку скачивания.")
+        val connection = (URL(link).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 120000
+            instanceFollowRedirects = true
+        }
+        destination.parentFile?.mkdirs()
+        try {
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val details = connection.errorStream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+                throw IOException("Скачивание TeraBox не удалось (HTTP " + status + "): " + details.take(240))
+            }
+            connection.inputStream.use { input ->
+                destination.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun upload(file: File, directory: String, session: TeraboxSession): TeraboxFile {
+        if (!file.isFile || !file.canRead()) throw IOException("Выбранный файл недоступен.")
+        if (session.expiresAt <= System.currentTimeMillis()) {
+            throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
+        }
+        val safeName = file.name.replace("/", "_").replace("\\", "_").trim()
+        if (safeName.isBlank() || safeName == "." || safeName == "..") throw IOException("Некорректное имя файла.")
+        val parent = directory.trim().trimEnd('/').ifBlank { "/" }
+        val remotePath = (if (parent == "/") "" else parent) + "/" + safeName
+        val chunks = makeChunks(file)
+        val blockList = JSONArray()
+        chunks.forEach { blockList.put(it.md5) }
+
+        val precreate = postForm(
+            base(session.apiDomain) + "/openapi/api/precreate?access_tokens=" + encode(session.accessToken),
+            mapOf("autoinit" to "1", "block_list" to blockList.toString(), "path" to remotePath)
+        )
+        val uploadId = precreate.optString("uploadid")
+        if (uploadId.isBlank()) throw IOException("TeraBox не подготовил загрузку файла.")
+
+        chunks.forEachIndexed { index, chunk ->
+            uploadChunk(file, chunk, index, remotePath, uploadId, session)
+        }
+
+        val created = postForm(
+            base(session.apiDomain) + "/openapi/api/create?access_tokens=" + encode(session.accessToken),
+            mapOf(
+                "path" to remotePath,
+                "size" to file.length().toString(),
+                "uploadid" to uploadId,
+                "block_list" to blockList.toString(),
+                "rtype" to "1"
+            )
+        )
+        if (created.optString("path").isNotBlank() && created.optString("path") != remotePath) {
+            throw IOException("TeraBox изменил путь файла при сохранении.")
+        }
+        return TeraboxFile(
+            name = safeName,
+            path = remotePath,
+            sizeBytes = file.length(),
+            isDirectory = false,
+            fsId = created.optString("fs_id"),
+            modifiedAt = System.currentTimeMillis(),
+            category = created.optInt("category", 0)
+        )
+    }
+
+    private fun makeChunks(file: File): List<Chunk> {
+        val chunkSize = 16L * 1024L * 1024L
+        val minMultiChunk = 4L * 1024L * 1024L
+        val lengths = ArrayList<Long>()
+        var remaining = file.length()
+        while (remaining > 0L) {
+            val length = minOf(chunkSize, remaining)
+            lengths += length
+            remaining -= length
+        }
+        if (lengths.size > 1 && lengths.last() < minMultiChunk) {
+            val tail = lengths.removeAt(lengths.lastIndex)
+            lengths[lengths.lastIndex] = lengths.last() + tail
+        }
+        val chunks = ArrayList<Chunk>(lengths.size)
+        RandomAccessFile(file, "r").use { input ->
+            var offset = 0L
+            lengths.forEach { length ->
+                val md = MessageDigest.getInstance("MD5")
+                input.seek(offset)
+                var left = length
+                val buffer = ByteArray(128 * 1024)
+                while (left > 0L) {
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+                    if (read < 0) throw IOException("Файл изменился во время подготовки загрузки.")
+                    md.update(buffer, 0, read)
+                    left -= read
+                }
+                val hash = md.digest().joinToString("") { "%02x".format(it) }
+                chunks += Chunk(offset, length, hash)
+                offset += length
+            }
+        }
+        return chunks
+    }
+
+    private fun uploadChunk(
+        file: File,
+        chunk: Chunk,
+        partIndex: Int,
+        remotePath: String,
+        uploadId: String,
+        session: TeraboxSession
+    ) {
+        val boundary = "GH7ST" + System.nanoTime().toString(16)
+        val url = base(session.uploadDomain) + "/rest/2.0/pcs/superfile2?method=upload&app_id=250528" +
+            "&path=" + encode(remotePath) + "&uploadid=" + encode(uploadId) +
+            "&partseq=" + partIndex + "&access_tokens=" + encode(session.accessToken)
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 120000
+            doOutput = true
+            setChunkedStreamingMode(128 * 1024)
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary)
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            connection.outputStream.use { output ->
+                output.write(("--" + boundary + "\r\n").toByteArray(Charsets.UTF_8))
+                output.write(("Content-Disposition: form-data; name=\"file\"; filename=\"" +
+                    file.name.replace("\"", "_") + "\"\r\n").toByteArray(Charsets.UTF_8))
+                output.write("Content-Type: application/octet-stream\r\n\r\n".toByteArray(Charsets.UTF_8))
+                RandomAccessFile(file, "r").use { input ->
+                    input.seek(chunk.offset)
+                    var left = chunk.length
+                    val buffer = ByteArray(128 * 1024)
+                    while (left > 0L) {
+                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+                        if (read < 0) throw IOException("Не удалось прочитать часть файла.")
+                        output.write(buffer, 0, read)
+                        left -= read
+                    }
+                }
+                output.write(("\r\n--" + boundary + "--\r\n").toByteArray(Charsets.UTF_8))
+            }
+            readJson(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+/** Small helper for durable token serialization. */
+fun encodeTeraboxSession(session: TeraboxSession): String =
+    JSONObject()
+        .put("access", session.accessToken)
+        .put("refresh", session.refreshToken)
+        .put("user", session.userId)
+        .put("api", session.apiDomain)
+        .put("upload", session.uploadDomain)
+        .put("expires", session.expiresAt)
+        .toString()
+
+fun decodeTeraboxSession(raw: String): TeraboxSession? = try {
+    val json = JSONObject(raw)
+    TeraboxSession(
+        accessToken = json.getString("access"),
+        refreshToken = json.optString("refresh"),
+        userId = json.optString("user"),
+        apiDomain = json.getString("api"),
+        uploadDomain = json.optString("upload", json.getString("api")),
+        expiresAt = json.optLong("expires")
+    )
+} catch (_: Exception) {
+    null
+}
