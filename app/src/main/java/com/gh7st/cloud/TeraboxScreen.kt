@@ -186,7 +186,7 @@ fun TeraboxScreen(
                             )
                         }
                         Text(
-                            "Важно: TeraBox должен одобрить Open Platform-приложение и выдать Client ID / Client Secret / Private Secret. Одного обычного аккаунта TeraBox недостаточно.",
+                            "Важно: TeraBox должен одобрить Open Platform-приложение и выдать Client ID / Client Secret / Private Secret. Одного обычного аккаунта TeraBox недостаточно. Папка должна содержать выданный TeraBox Assigned App ID.",
                             color = muted,
                             fontSize = 10.sp
                         )
