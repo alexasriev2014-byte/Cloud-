@@ -116,6 +116,12 @@ import com.gh7st.cloud.data.SecureStore
 import com.gh7st.cloud.data.SupabaseClient
 import com.gh7st.cloud.data.SupabaseConfig
 import com.gh7st.cloud.data.SupabaseSession
+import com.gh7st.cloud.data.TeraboxClient
+import com.gh7st.cloud.data.TeraboxFile
+import com.gh7st.cloud.data.TeraboxSession
+import com.gh7st.cloud.data.TeraboxAuthProxy
+import com.gh7st.cloud.data.encodeTeraboxSession
+import com.gh7st.cloud.data.decodeTeraboxSession
 import com.gh7st.cloud.ui.Gh7stTheme
 import com.gh7st.cloud.ui.GhColors
 import kotlinx.coroutines.Dispatchers
@@ -128,6 +134,8 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private const val DEFAULT_TERABOX_ROOT = "/From: Other Device/GH7ST CLOUD-/"
 
 private enum class AppTab(val label: String) {
     HOME("Обзор"), FILES("Файлы"), CLOUD("Облако"), ACTIVITY("История"), SETTINGS("Настройки")
@@ -146,10 +154,12 @@ private enum class FileSort(val title: String) {
 
 class MainActivity : ComponentActivity() {
     private var allFilesAccess by mutableStateOf(false)
+    private var teraboxCallbackUri by mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         allFilesAccess = hasStorageAccess()
+        teraboxCallbackUri = intent?.data?.takeIf { it.scheme == "gh7stcloud" && it.host == "teraboxOauth" }
         val secureStore = SecureStore(this)
         setContent {
             val prefs = remember { getSharedPreferences("gh7st_cloud", Context.MODE_PRIVATE) }
@@ -163,10 +173,18 @@ class MainActivity : ComponentActivity() {
                     onThemeChanged = {
                         darkTheme = it
                         prefs.edit().putBoolean("dark_theme", it).apply()
-                    }
+                    },
+                    teraboxCallbackUri = teraboxCallbackUri,
+                    onTeraboxCallbackHandled = { teraboxCallbackUri = null }
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        teraboxCallbackUri = intent.data?.takeIf { it.scheme == "gh7stcloud" && it.host == "teraboxOauth" }
     }
 
     override fun onResume() {
@@ -199,7 +217,9 @@ private fun Gh7stCloudApp(
     secureStore: SecureStore,
     allFilesAccess: Boolean,
     onRequestStorageAccess: () -> Unit,
-    onThemeChanged: (Boolean) -> Unit
+    onThemeChanged: (Boolean) -> Unit,
+    teraboxCallbackUri: Uri?,
+    onTeraboxCallbackHandled: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -232,6 +252,16 @@ private fun Gh7stCloudApp(
     var manualStorage by remember { mutableStateOf(prefs.getBoolean("manual_storage", true)) }
     var syncAll by remember { mutableStateOf(prefs.getBoolean("sync_all", true)) }
     var transferLog by remember { mutableStateOf(readTransferLog(prefs)) }
+    var cloudProvider by remember { mutableStateOf("terabox") }
+    var teraboxClientId by remember { mutableStateOf(prefs.getString("terabox_client_id", "") ?: "") }
+    var teraboxRootDirectory by remember { mutableStateOf(prefs.getString("terabox_root_directory", DEFAULT_TERABOX_ROOT) ?: DEFAULT_TERABOX_ROOT) }
+    var teraboxDirectory by remember(teraboxRootDirectory) { mutableStateOf(teraboxRootDirectory) }
+    var teraboxSession by remember { mutableStateOf(secureStore.get("terabox_session")?.let { decodeTeraboxSession(it) }) }
+    var teraboxFiles by remember { mutableStateOf<List<TeraboxFile>>(emptyList()) }
+    var teraboxBusy by remember { mutableStateOf(false) }
+    var teraboxRefresh by remember { mutableStateOf(0) }
+    var teraboxNotice by remember { mutableStateOf<String?>(null) }
+    var teraboxError by remember { mutableStateOf(false) }
 
     fun saveSession(value: SupabaseSession?) {
         session = value
@@ -240,6 +270,12 @@ private fun Gh7stCloudApp(
         } else {
             secureStore.put("supabase_session", encodeSession(value))
         }
+    }
+
+    fun saveTeraboxSession(value: TeraboxSession?) {
+        teraboxSession = value
+        if (value == null) secureStore.remove("terabox_session")
+        else secureStore.put("terabox_session", encodeTeraboxSession(value))
     }
 
     fun logTransfer(title: String, detail: String, success: Boolean) {
@@ -394,8 +430,8 @@ private fun Gh7stCloudApp(
         }
     }
 
-    LaunchedEffect(tab, session, cloudRefresh, config) {
-        if (tab == AppTab.CLOUD && session != null &&
+    LaunchedEffect(tab, cloudProvider, session, cloudRefresh, config) {
+        if (tab == AppTab.CLOUD && cloudProvider == "supabase" && session != null &&
             config.projectUrl.isNotBlank() && config.publicKey.isNotBlank() && config.bucket.isNotBlank()
         ) {
             val active = session
@@ -411,6 +447,141 @@ private fun Gh7stCloudApp(
                     cloudError = true
                 } finally {
                     cloudBusy = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(teraboxCallbackUri) {
+        val callback = teraboxCallbackUri
+        if (callback != null) {
+            try {
+                val code = callback.getQueryParameter("code").orEmpty()
+                val denied = callback.getQueryParameter("error").orEmpty()
+                if (code.isBlank()) {
+                    throw IOException(if (denied.isNotBlank()) "Вход в TeraBox отменён." else "TeraBox не вернул код авторизации.")
+                }
+                val activeSupabase = session ?: throw IOException("Сначала войди в Supabase — он защищает обмен OAuth-кода.")
+                if (teraboxClientId.isBlank()) throw IOException("Укажи TeraBox Client ID в настройках.")
+                teraboxBusy = true
+                teraboxNotice = "Завершаем безопасное подключение TeraBox…"
+                val connected = withContext(Dispatchers.IO) {
+                    TeraboxAuthProxy.exchangeCode(code, teraboxClientId, config, activeSupabase)
+                }
+                saveTeraboxSession(connected)
+                teraboxNotice = "TeraBox подключён. Загружаем список файлов…"
+                teraboxError = false
+                teraboxRefresh++
+                logTransfer("Подключение TeraBox", "Аккаунт " + connected.userId, true)
+            } catch (e: Exception) {
+                teraboxNotice = e.message ?: "Не удалось подключить TeraBox."
+                teraboxError = true
+                logTransfer("Ошибка TeraBox OAuth", teraboxNotice ?: "Ошибка авторизации", false)
+            } finally {
+                teraboxBusy = false
+                onTeraboxCallbackHandled()
+            }
+        }
+    }
+
+    LaunchedEffect(tab, cloudProvider, teraboxRefresh, teraboxDirectory, teraboxSession) {
+        val active = teraboxSession
+        if (tab == AppTab.CLOUD && cloudProvider == "terabox" && active != null) {
+            teraboxBusy = true
+            teraboxNotice = null
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    TeraboxClient().listFiles(active, teraboxDirectory)
+                }
+                teraboxFiles = result
+                teraboxError = false
+            } catch (e: Exception) {
+                teraboxNotice = e.message ?: "Не удалось загрузить список TeraBox."
+                teraboxError = true
+            } finally {
+                teraboxBusy = false
+            }
+        }
+    }
+
+    fun downloadTeraboxFile(item: TeraboxFile) {
+        val active = teraboxSession ?: return
+        if (!allFilesAccess) {
+            teraboxNotice = "Разреши доступ к общей памяти в настройках Android, чтобы сохранить файл."
+            teraboxError = true
+            return
+        }
+        scope.launch {
+            teraboxBusy = true
+            teraboxNotice = "Скачиваем " + item.name + "…"
+            try {
+                withContext(Dispatchers.IO) {
+                    val folder = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "GH7ST CLOUD/TeraBox"
+                    )
+                    folder.mkdirs()
+                    val safeName = File(item.name).name
+                    if (safeName.isBlank() || safeName == "." || safeName == "..") {
+                        throw IOException("Некорректное имя файла.")
+                    }
+                    val output = File(folder, safeName).canonicalFile
+                    val root = folder.canonicalPath + File.separator
+                    if (!output.path.startsWith(root)) throw IOException("Некорректный путь сохранения.")
+                    TeraboxClient().download(item, output, active)
+                }
+                logTransfer("Скачивание из TeraBox", item.name + " → Download/GH7ST CLOUD/TeraBox", true)
+                teraboxNotice = "Файл сохранён в Download/GH7ST CLOUD/TeraBox"
+                teraboxError = false
+                fileRefresh++
+            } catch (e: Exception) {
+                logTransfer("Ошибка скачивания TeraBox", item.name, false)
+                teraboxNotice = e.message ?: "Не удалось скачать файл."
+                teraboxError = true
+            } finally {
+                teraboxBusy = false
+            }
+        }
+    }
+
+    val teraboxUploadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val active = teraboxSession
+        if (uri != null && active != null) {
+            scope.launch {
+                var cached: File? = null
+                teraboxBusy = true
+                teraboxNotice = "Готовим файл для TeraBox…"
+                try {
+                    cached = withContext(Dispatchers.IO) {
+                        val name = File(queryDisplayName(context, uri) ?: "gh7st_upload_" + System.currentTimeMillis()).name
+                        val target = File(context.cacheDir, "terabox_" + System.currentTimeMillis() + "_" + name)
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            target.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
+                        } ?: throw IOException("Не удалось прочитать выбранный файл.")
+                        if (target.length() > 1024L * 1024L * 1024L) {
+                            target.delete()
+                            throw IOException("Пока ограничим один файл 1 ГБ, чтобы не заполнить кэш телефона.")
+                        }
+                        if (target.length() == 0L) {
+                            target.delete()
+                            throw IOException("Пустой файл нельзя загрузить.")
+                        }
+                        target
+                    }
+                    val uploaded = withContext(Dispatchers.IO) {
+                        TeraboxClient().upload(cached!!, teraboxDirectory, active)
+                    }
+                    logTransfer("Загрузка в TeraBox", uploaded.name + " • " + formatBytes(uploaded.sizeBytes), true)
+                    teraboxNotice = "Файл загружен: " + uploaded.name
+                    teraboxError = false
+                    teraboxRefresh++
+                } catch (e: Exception) {
+                    logTransfer("Ошибка загрузки TeraBox", e.message ?: "Выбранный файл", false)
+                    teraboxNotice = e.message ?: "Не удалось загрузить файл."
+                    teraboxError = true
+                } finally {
+                    cached?.delete()
+                    teraboxBusy = false
                 }
             }
         }
@@ -488,8 +659,95 @@ private fun Gh7stCloudApp(
                         onUpload = { uploadLocalFile(it) },
                         onLog = { title, detail, ok -> logTransfer(title, detail, ok) }
                     )
-                    AppTab.CLOUD -> CloudScreen(
-                        dark = dark,
+                    AppTab.CLOUD -> Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("terabox" to "TeraBox", "supabase" to "Supabase").forEach { (id, label) ->
+                                val selected = cloudProvider == id
+                                Box(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
+                                        .background(if (selected) Color(0xFF123D5C) else panel)
+                                        .clickable { cloudProvider = id }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        label,
+                                        color = if (selected) GhColors.Cyan else muted,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedContent(
+                            targetState = cloudProvider,
+                            modifier = Modifier.weight(1f),
+                            transitionSpec = {
+                                (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 28 }) togetherWith fadeOut(tween(140))
+                            },
+                            label = "cloud_provider"
+                        ) { provider ->
+                            if (provider == "terabox") {
+                                TeraboxScreen(
+                                    dark = dark,
+                                    clientId = teraboxClientId,
+                                    supabaseSignedIn = session != null,
+                                    session = teraboxSession,
+                                    rootDirectory = teraboxRootDirectory,
+                                    directory = teraboxDirectory,
+                                    files = teraboxFiles,
+                                    busy = teraboxBusy,
+                                    notice = teraboxNotice,
+                                    noticeIsError = teraboxError,
+                                    onConnect = {
+                                        try {
+                                            val authUri = Uri.parse("https://www.terabox.com/outside/authorize")
+                                                .buildUpon()
+                                                .appendQueryParameter("clientId", teraboxClientId)
+                                                .appendQueryParameter("isFromApp", "1")
+                                                .build()
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, authUri))
+                                        } catch (e: Exception) {
+                                            teraboxNotice = e.message ?: "Не удалось открыть страницу TeraBox."
+                                            teraboxError = true
+                                        }
+                                    },
+                                    onSignOut = {
+                                        saveTeraboxSession(null)
+                                        teraboxFiles = emptyList()
+                                        teraboxNotice = "Аккаунт TeraBox отключён на этом устройстве."
+                                        teraboxError = false
+                                    },
+                                    onRefresh = { teraboxRefresh++ },
+                                    onUpload = { teraboxUploadPicker.launch(arrayOf("*/*")) },
+                                    onDownload = { downloadTeraboxFile(it) },
+                                    onOpenFolder = { item ->
+                                        val root = teraboxRootDirectory.trimEnd('/') + "/"
+                                        if (item.path.startsWith(root)) {
+                                            teraboxDirectory = item.path.trimEnd('/') + "/"
+                                            prefs.edit().putString("terabox_directory", teraboxDirectory).apply()
+                                        } else {
+                                            teraboxNotice = "Папка находится вне пространства GH7ST CLOUD."
+                                            teraboxError = true
+                                        }
+                                    },
+                                    onGoUp = {
+                                        val root = teraboxRootDirectory.trimEnd('/')
+                                        val current = teraboxDirectory.trimEnd('/')
+                                        if (current != root) {
+                                            val parent = current.substringBeforeLast('/', root)
+                                            teraboxDirectory = if (parent.length < root.length) root + "/" else parent + "/"
+                                        }
+                                    },
+                                    onOpenSupabase = { cloudProvider = "supabase" },
+                                    onOpenSettings = { tab = AppTab.SETTINGS }
+                                )
+                            } else {
+                                CloudScreen(
+                                    dark = dark,
                         config = config,
                         session = session,
                         items = cloudObjects,
@@ -540,7 +798,10 @@ private fun Gh7stCloudApp(
                         onRefresh = { cloudRefresh++ },
                         onUpload = { uploadPicker.launch(arrayOf("*/*")) },
                         onDownload = { downloadCloudFile(it) }
-                    )
+                                )
+                            }
+                        }
+                    }
                     AppTab.ACTIVITY -> ActivityScreen(dark = dark, entries = transferLog, onClear = {
                         transferLog = emptyList()
                         prefs.edit().remove("transfer_log").apply()
@@ -548,6 +809,22 @@ private fun Gh7stCloudApp(
                     AppTab.SETTINGS -> SettingsScreen(
                         dark = dark,
                         config = config,
+                        teraboxClientId = teraboxClientId,
+                        teraboxRootDirectory = teraboxRootDirectory,
+                        onTeraBoxSettingsSaved = { id, rootPath ->
+                            val rawPath = rootPath.trim().ifBlank { DEFAULT_TERABOX_ROOT }
+                            val normalized = (if (rawPath.startsWith("/")) rawPath else "/" + rawPath).trimEnd('/') + "/"
+                            teraboxClientId = id.trim()
+                            teraboxRootDirectory = normalized
+                            teraboxDirectory = normalized
+                            prefs.edit()
+                                .putString("terabox_client_id", teraboxClientId)
+                                .putString("terabox_root_directory", normalized)
+                                .putString("terabox_directory", normalized)
+                                .apply()
+                            teraboxNotice = "Настройки TeraBox сохранены"
+                            teraboxError = false
+                        },
                         allFilesAccess = allFilesAccess,
                         showHidden = showHidden,
                         animations = animations,
@@ -625,7 +902,7 @@ private fun AppHeader(tab: AppTab, dark: Boolean) {
         }
         Box(Modifier.size(8.dp).clip(CircleShape).background(GhColors.Lime))
         Spacer(Modifier.width(7.dp))
-        Text("LOCAL", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("MULTI-CLOUD", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
     }
 }
 
@@ -706,7 +983,7 @@ private fun HomeScreen(
             Text("БЫСТРЫЙ ДОСТУП", color = muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickAction("Файлы", "Управление памятью", Icons.Default.FolderOpen, dark, Modifier.weight(1f)) { onNavigate(AppTab.FILES) }
-                QuickAction("Облако", "Supabase Storage", Icons.Default.Cloud, dark, Modifier.weight(1f)) { onNavigate(AppTab.CLOUD) }
+                QuickAction("Облако", "Supabase + TeraBox", Icons.Default.Cloud, dark, Modifier.weight(1f)) { onNavigate(AppTab.CLOUD) }
                 QuickAction("История", "Передачи файлов", Icons.Default.History, dark, Modifier.weight(1f)) { onNavigate(AppTab.ACTIVITY) }
             }
         }
@@ -733,7 +1010,7 @@ private fun HomeScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("GH7ST CLOUD", color = muted, fontSize = 10.sp, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
-                Text("v0.5.0 • PRIVATE STORAGE", color = muted, fontSize = 9.sp, letterSpacing = .5.sp)
+                Text("v0.6.0 • MULTI-CLOUD", color = muted, fontSize = 9.sp, letterSpacing = .5.sp)
             }
         }
     }
@@ -1282,6 +1559,9 @@ private fun ActivityScreen(dark: Boolean, entries: List<TransferEntry>, onClear:
 private fun SettingsScreen(
     dark: Boolean,
     config: SupabaseConfig,
+    teraboxClientId: String,
+    teraboxRootDirectory: String,
+    onTeraBoxSettingsSaved: (String, String) -> Unit,
     allFilesAccess: Boolean,
     showHidden: Boolean,
     animations: Boolean,
@@ -1302,6 +1582,8 @@ private fun SettingsScreen(
     var url by remember(config.projectUrl) { mutableStateOf(config.projectUrl) }
     var key by remember(config.publicKey) { mutableStateOf(config.publicKey) }
     var bucket by remember(config.bucket) { mutableStateOf(config.bucket) }
+    var teraboxId by remember(teraboxClientId) { mutableStateOf(teraboxClientId) }
+    var teraboxPath by remember(teraboxRootDirectory) { mutableStateOf(teraboxRootDirectory) }
     var showKey by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -1378,6 +1660,36 @@ private fun SettingsScreen(
             }
         }
         item {
+            SettingsGroup("TERABOX • OFFICIAL OPEN PLATFORM", panel, muted) {
+                Text("Client ID одобренного приложения", color = muted, fontSize = 11.sp)
+                OutlinedTextField(
+                    value = teraboxId,
+                    onValueChange = { teraboxId = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("TeraBox Client ID") }
+                )
+                Text("Папка приложения в TeraBox", color = muted, fontSize = 11.sp)
+                OutlinedTextField(
+                    value = teraboxPath,
+                    onValueChange = { teraboxPath = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    placeholder = { Text(DEFAULT_TERABOX_ROOT) }
+                )
+                Button(
+                    onClick = { onTeraBoxSettingsSaved(teraboxId, teraboxPath) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = GhColors.Lime, contentColor = Color(0xFF061627))
+                ) { Text("Сохранить TeraBox") }
+                Text(
+                    "Client Secret и Private Secret добавляются только в Supabase Edge Function secrets. В APK эти секреты не хранятся. Нужны одобрение TeraBox Open Platform и развёрнутая функция terabox-auth.",
+                    color = muted,
+                    fontSize = 10.sp
+                )
+            }
+        }
+        item {
             SettingsGroup("БЕЗОПАСНОСТЬ", panel, muted) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Lock, null, tint = GhColors.Lime)
@@ -1399,7 +1711,7 @@ private fun SettingsScreen(
             }
         }
         item {
-            Text("GH7ST CLOUD 0.5.0 • Android 8.0+", color = muted, fontSize = 10.sp)
+            Text("GH7ST CLOUD 0.6.0 • Android 8.0+", color = muted, fontSize = 10.sp)
         }
     }
 }
