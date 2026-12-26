@@ -35,17 +35,13 @@ data class TeraboxFile(
  * TeraBox client_secret/private_secret never leave the server.
  */
 object TeraboxAuthProxy {
-    fun exchangeCode(
-        code: String,
-        clientId: String,
+    private fun request(
+        payload: JSONObject,
         config: SupabaseConfig,
         supabaseSession: SupabaseSession
     ): TeraboxSession {
-        require(code.isNotBlank()) { "TeraBox не вернул код авторизации." }
-        require(clientId.isNotBlank()) { "Укажи TeraBox Client ID в настройках." }
         require(config.projectUrl.startsWith("https://")) { "Сначала настрой HTTPS Project URL Supabase." }
         require(config.publicKey.isNotBlank()) { "Сначала укажи публичный ключ Supabase." }
-
         val endpoint = URL(config.projectUrl.trimEnd('/') + "/functions/v1/terabox-auth")
         val connection = (endpoint.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -57,17 +53,19 @@ object TeraboxAuthProxy {
             setRequestProperty("apikey", config.publicKey)
             setRequestProperty("Authorization", "Bearer " + supabaseSession.accessToken)
         }
-        val body = JSONObject().put("code", code).put("client_id", clientId).toString()
         try {
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val body = payload.toString().toByteArray(Charsets.UTF_8)
+            connection.outputStream.use { it.write(body) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val raw = stream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+            val root = try { JSONObject(raw) } catch (_: Exception) {
+                throw IOException("Некорректный ответ TeraBox OAuth-сервера (HTTP " + status + ").")
+            }
             if (status !in 200..299) {
-                val message = try { JSONObject(raw).optString("error") } catch (_: Exception) { raw }
+                val message = root.optString("error").ifBlank { raw }
                 throw IOException("TeraBox OAuth-сервер (HTTP " + status + "): " + message.take(240))
             }
-            val root = JSONObject(raw)
             val data = root.optJSONObject("data") ?: root
             val access = data.optString("access_token")
             val refresh = data.optString("refresh_token")
@@ -88,6 +86,42 @@ object TeraboxAuthProxy {
         } finally {
             connection.disconnect()
         }
+    }
+
+    fun exchangeCode(
+        code: String,
+        clientId: String,
+        config: SupabaseConfig,
+        supabaseSession: SupabaseSession
+    ): TeraboxSession {
+        require(code.isNotBlank()) { "TeraBox не вернул код авторизации." }
+        require(clientId.isNotBlank()) { "Укажи TeraBox Client ID в настройках." }
+        return request(
+            JSONObject()
+                .put("action", "exchange_code")
+                .put("code", code)
+                .put("client_id", clientId),
+            config,
+            supabaseSession
+        )
+    }
+
+    fun refreshSession(
+        clientId: String,
+        current: TeraboxSession,
+        config: SupabaseConfig,
+        supabaseSession: SupabaseSession
+    ): TeraboxSession {
+        require(clientId.isNotBlank()) { "Укажи TeraBox Client ID в настройках." }
+        require(current.refreshToken.isNotBlank()) { "В этой сессии нет refresh token. Подключи TeraBox заново." }
+        return request(
+            JSONObject()
+                .put("action", "refresh")
+                .put("client_id", clientId)
+                .put("refresh_token", current.refreshToken),
+            config,
+            supabaseSession
+        )
     }
 }
 
