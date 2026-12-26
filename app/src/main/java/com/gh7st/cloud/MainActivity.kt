@@ -412,34 +412,49 @@ private fun Gh7stCloudApp(
         val active = session
         if (uri != null && active != null) {
             scope.launch {
+                var cachedFile: File? = null
                 cloudBusy = true
                 cloudNotice = "Подготавливаем файл…"
                 try {
-                    val cached = withContext(Dispatchers.IO) {
+                    cachedFile = withContext(Dispatchers.IO) {
                         val name = queryDisplayName(context, uri) ?: "cloud_upload_" + System.currentTimeMillis()
                         val safeName = File(name).name
-                        val target = File(context.cacheDir, safeName)
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            target.outputStream().use { output -> input.copyTo(output) }
-                        } ?: throw IOException("Не удалось прочитать выбранный файл")
-                        if (target.length() > 50L * 1024L * 1024L) {
+                        val target = File(context.cacheDir, "supabase_" + System.currentTimeMillis() + "_" + safeName)
+                        try {
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                target.outputStream().use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var total = 0L
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                        if (total > 50L * 1024L * 1024L) {
+                                            throw IOException("Файл больше 50 МБ. Выбери файл меньшего размера.")
+                                        }
+                                        output.write(buffer, 0, count)
+                                    }
+                                }
+                            } ?: throw IOException("Не удалось прочитать выбранный файл")
+                            if (target.length() == 0L) throw IOException("Пустой файл нельзя загрузить.")
+                            target
+                        } catch (e: Exception) {
                             target.delete()
-                            throw IOException("Файл больше 50 МБ. Выбери файл меньшего размера.")
+                            throw e
                         }
-                        target
                     }
-                    val fresh = withContext(Dispatchers.IO) { SupabaseClient(config).upload(cached, active) }
+                    val fresh = withContext(Dispatchers.IO) { SupabaseClient(config).upload(cachedFile!!, active) }
                     saveSession(fresh)
-                    logTransfer("Отправка в Supabase", cached.name + " • " + formatBytes(cached.length()), true)
-                    cloudNotice = "Файл загружен: " + cached.name
+                    logTransfer("Отправка в Supabase", cachedFile!!.name + " • " + formatBytes(cachedFile!!.length()), true)
+                    cloudNotice = "Файл загружен: " + cachedFile!!.name
                     cloudError = false
                     cloudRefresh++
-                    cached.delete()
                 } catch (e: Exception) {
                     logTransfer("Ошибка загрузки", e.message ?: "Выбранный файл", false)
                     cloudNotice = e.message ?: "Не удалось загрузить файл"
                     cloudError = true
                 } finally {
+                    cachedFile?.delete()
                     cloudBusy = false
                 }
             }
