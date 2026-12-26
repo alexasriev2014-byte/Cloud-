@@ -345,13 +345,37 @@ private fun ProvidersScreen(padding: PaddingValues) {
 
 @Composable
 private fun SettingsScreen(padding: PaddingValues) {
-    Column(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("gh7st_cloud", android.content.Context.MODE_PRIVATE) }
+    var manualStorage by remember { mutableStateOf(prefs.getBoolean("manual_storage", true)) }
+    var syncAll by remember { mutableStateOf(prefs.getBoolean("sync_all", true)) }
+
+    Column(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Настройки", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        ProviderRow("Режим хранения", "Ручной выбор места для каждого источника", "Включён", Icons.Default.Tune)
-        ProviderRow("Синхронизация", "Все выбранные папки и новые файлы", "Планируется", Icons.Default.Sync)
-        ProviderRow("Безопасность", "Приватность и контроль доступа", "Локально", Icons.Default.Shield)
-        ProviderRow("Версия", "GH7ST CLOUD Android", "0.1.0", Icons.Default.Info)
-        Text("Синхронизация с облаками ещё не активна. Она появится после подключения официальных API и настройки аккаунтов.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("Управление поведением будущей синхронизации.", color = Muted)
+        Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Ручной выбор хранилища", fontWeight = FontWeight.SemiBold)
+                Text("Выбирать место назначения перед отправкой файлов.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = manualStorage, onCheckedChange = {
+                manualStorage = it
+                prefs.edit().putBoolean("manual_storage", it).apply()
+            })
+        }
+        Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Синхронизация ALL", fontWeight = FontWeight.SemiBold)
+                Text("В будущем включит все подключённые и отмеченные источники.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = syncAll, onCheckedChange = {
+                syncAll = it
+                prefs.edit().putBoolean("sync_all", it).apply()
+            })
+        }
+        ProviderRow("Безопасность", "Не публикуй токены облачных аккаунтов в GitHub", "Важно", Icons.Default.Shield)
+        ProviderRow("Версия", "GH7ST CLOUD Android", "0.2.0", Icons.Default.Info)
+        Text("Эти настройки сохраняются на устройстве. Реальная передача файлов в облака ещё не включена: нужны официальные API и авторизация каждого сервиса.", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 
