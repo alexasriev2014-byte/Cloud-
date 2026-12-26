@@ -45,7 +45,9 @@ class MainActivity : ComponentActivity() {
             )) {
                 CloudApp(
                     savedFolder = prefs.getString("folder_uri", null),
-                    onFolderPicked = { uri -> prefs.edit().putString("folder_uri", uri.toString()).apply() }
+                    savedProviders = prefs.getStringSet("connected_providers", emptySet())?.toList() ?: emptyList(),
+                    onFolderPicked = { uri -> prefs.edit().putString("folder_uri", uri.toString()).apply() },
+                    onProvidersChanged = { uris -> prefs.edit().putStringSet("connected_providers", uris.toSet()).apply() }
                 )
             }
         }
@@ -57,10 +59,11 @@ private enum class Tab(val label: String) {
 }
 
 @Composable
-private fun CloudApp(savedFolder: String?, onFolderPicked: (Uri) -> Unit) {
+private fun CloudApp(savedFolder: String?, savedProviders: List<String>, onFolderPicked: (Uri) -> Unit, onProvidersChanged: (List<String>) -> Unit) {
     var selectedTab by remember { mutableStateOf(Tab.HOME) }
     var folderUri by remember { mutableStateOf(savedFolder?.let(Uri::parse)) }
     var refresh by remember { mutableIntStateOf(0) }
+    var connectedProviders by remember { mutableStateOf(savedProviders) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -73,6 +76,19 @@ private fun CloudApp(savedFolder: String?, onFolderPicked: (Uri) -> Unit) {
             folderUri = uri
             onFolderPicked(uri)
             refresh++
+        }
+    }
+
+    val providerPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: SecurityException) { }
+            val updated = (connectedProviders + uri.toString()).distinct()
+            connectedProviders = updated
+            onProvidersChanged(updated)
         }
     }
 
@@ -106,7 +122,22 @@ private fun CloudApp(savedFolder: String?, onFolderPicked: (Uri) -> Unit) {
         when (selectedTab) {
             Tab.HOME -> HomeScreen(folderUri, { folderPicker.launch(null) }, padding)
             Tab.FILES -> FilesScreen(folderUri, refresh, { folderPicker.launch(null) }, padding, { refresh++ })
-            Tab.CLOUDS -> ProvidersScreen(padding)
+            Tab.CLOUDS -> ProvidersScreen(
+                padding = padding,
+                connectedProviders = connectedProviders,
+                onConnect = { providerPicker.launch(null) },
+                onDisconnect = { uri ->
+                    try {
+                        context.contentResolver.releasePersistableUriPermission(
+                            Uri.parse(uri),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                    } catch (_: SecurityException) { }
+                    val updated = connectedProviders.filterNot { it == uri }
+                    connectedProviders = updated
+                    onProvidersChanged(updated)
+                }
+            )
             Tab.SETTINGS -> SettingsScreen(padding)
         }
     }
@@ -165,7 +196,7 @@ private fun HomeScreen(folderUri: Uri?, onPick: () -> Unit, padding: PaddingValu
             SectionTitle("БЫСТРЫЕ ДЕЙСТВИЯ")
             ActionRow("Подключить папку телефона", "Выбрать папку через системный проводник", Icons.Default.CreateNewFolder, onPick)
         }
-        item { Text("GH7ST CLOUD • v0.1.0", color = Muted, style = MaterialTheme.typography.labelSmall) }
+        item { Text("GH7ST CLOUD • v0.3.0", color = Muted, style = MaterialTheme.typography.labelSmall) }
     }
 }
 
@@ -330,16 +361,62 @@ private fun FilesScreen(
 }
 
 @Composable
-private fun ProvidersScreen(padding: PaddingValues) {
-    Column(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun ProvidersScreen(
+    padding: PaddingValues,
+    connectedProviders: List<String>,
+    onConnect: () -> Unit,
+    onDisconnect: (String) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column(
+        Modifier.fillMaxSize().padding(padding).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("Облачные провайдеры", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Подключаемые сервисы будут отображаться здесь.", color = Muted)
-        ProviderRow("Google Drive", "OAuth / Google Drive API", "Ожидает интеграции", Icons.Default.Cloud)
-        ProviderRow("Microsoft OneDrive", "Microsoft Graph API", "Ожидает интеграции", Icons.Default.CloudQueue)
-        ProviderRow("Dropbox", "Dropbox API", "Ожидает интеграции", Icons.Default.Folder)
-        ProviderRow("Cloudflare R2", "S3-compatible API", "Ожидает настройки", Icons.Default.Storage)
-        ProviderRow("TeraBox", "Требуется подтверждённый API-доступ", "Не подключено", Icons.Default.Cloud)
-        Text("Приложение пока не запрашивает пароли облачных аккаунтов и не использует неофициальные API.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text(
+            "Подключай папки через системный Android-проводник. Доступные облачные приложения появятся в списке источников, если поддерживают Storage Access Framework.",
+            color = Muted
+        )
+        Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.AddLink, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Подключить хранилище")
+        }
+        SectionTitle("ПОДКЛЮЧЁННЫЕ ИСТОЧНИКИ")
+        if (connectedProviders.isEmpty()) {
+            EmptyState("Пока ничего не подключено", "Нажми «Подключить хранилище» и выбери облачный диск или папку.", "Подключить", onConnect)
+        } else {
+            connectedProviders.forEach { rawUri ->
+                val doc = remember(rawUri) { DocumentFile.fromTreeUri(context, Uri.parse(rawUri)) }
+                Row(
+                    Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.CloudDone, null, tint = Accent)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(doc?.name ?: "Подключённая папка", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Доступ через Android • " + if (doc?.canWrite() == true) "чтение и запись" else "только чтение",
+                            color = Muted, style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    IconButton(onClick = { onDisconnect(rawUri) }) {
+                        Icon(Icons.Default.LinkOff, contentDescription = "Отключить", tint = Muted)
+                    }
+                }
+            }
+        }
+        Text(
+            "Это подключение папки через системный интерфейс Android, а не прямая OAuth-интеграция. Фоновая синхронизация и перенос между облаками будут отдельным этапом. Не все провайдеры поддерживают выбор папок.",
+            color = Muted, style = MaterialTheme.typography.bodySmall
+        )
+        SectionTitle("ПЛАНИРУЕМЫЕ ИНТЕГРАЦИИ")
+        ProviderRow("Google Drive", "Через приложение или официальный API", "Планируется", Icons.Default.Cloud)
+        ProviderRow("Microsoft OneDrive", "Через системный поставщик или Graph API", "Планируется", Icons.Default.CloudQueue)
+        ProviderRow("Dropbox", "Через системный поставщик или Dropbox API", "Планируется", Icons.Default.Folder)
+        ProviderRow("Cloudflare R2", "S3-compatible API; нужны endpoint и ключи", "Планируется", Icons.Default.Storage)
+        ProviderRow("TeraBox", "Требуется подтверждённый официальный API-доступ", "Исследуется", Icons.Default.Cloud)
     }
 }
 
@@ -374,7 +451,7 @@ private fun SettingsScreen(padding: PaddingValues) {
             })
         }
         ProviderRow("Безопасность", "Не публикуй токены облачных аккаунтов в GitHub", "Важно", Icons.Default.Shield)
-        ProviderRow("Версия", "GH7ST CLOUD Android", "0.2.0", Icons.Default.Info)
+        ProviderRow("Версия", "GH7ST CLOUD Android", "0.3.0", Icons.Default.Info)
         Text("Эти настройки сохраняются на устройстве. Реальная передача файлов в облака ещё не включена: нужны официальные API и авторизация каждого сервиса.", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
 }
