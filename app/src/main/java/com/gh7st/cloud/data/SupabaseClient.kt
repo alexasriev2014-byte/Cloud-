@@ -80,10 +80,9 @@ class SupabaseClient(private val config: SupabaseConfig) {
             readTimeout = 60000
             setRequestProperty("apikey", config.publicKey)
             setRequestProperty("Accept", "application/json")
-            setRequestProperty(
-                "Authorization",
-                "Bearer " + (if (accessToken.isNullOrBlank()) config.publicKey else accessToken)
-            )
+            if (!accessToken.isNullOrBlank()) {
+                setRequestProperty("Authorization", "Bearer " + accessToken)
+            }
             if (contentType != null) setRequestProperty("Content-Type", contentType)
             extraHeaders.forEach { entry -> setRequestProperty(entry.key, entry.value) }
             if (body != null) {
