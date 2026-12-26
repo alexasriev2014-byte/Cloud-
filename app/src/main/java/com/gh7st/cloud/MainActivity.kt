@@ -324,11 +324,18 @@ private fun Gh7stCloudApp(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                     "GH7ST CLOUD"
                 )
-                val safeName = File(item.name).name
-                val output = File(outputFolder, safeName)
+                val relativeName = item.name.replace("\\", "/")
+                    .split("/")
+                    .filter { it.isNotBlank() && it != "." && it != ".." }
+                    .joinToString("/")
+                if (relativeName.isBlank()) throw IOException("Некорректное имя облачного файла")
+                val safeName = File(relativeName).name
+                val output = File(outputFolder, relativeName).canonicalFile
                 val refreshed = withContext(Dispatchers.IO) {
                     outputFolder.mkdirs()
-                    SupabaseClient(config).download(safeName, output, active)
+                    val rootPath = outputFolder.canonicalPath + File.separator
+                    if (!output.path.startsWith(rootPath)) throw IOException("Недопустимый путь загрузки")
+                    SupabaseClient(config).download(relativeName, output, active)
                 }
                 saveSession(refreshed)
                 fileRefresh++
@@ -359,6 +366,10 @@ private fun Gh7stCloudApp(
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             target.outputStream().use { output -> input.copyTo(output) }
                         } ?: throw IOException("Не удалось прочитать выбранный файл")
+                        if (target.length() > 50L * 1024L * 1024L) {
+                            target.delete()
+                            throw IOException("Файл больше 50 МБ. Выбери файл меньшего размера.")
+                        }
                         target
                     }
                     val fresh = withContext(Dispatchers.IO) { SupabaseClient(config).upload(cached, active) }
