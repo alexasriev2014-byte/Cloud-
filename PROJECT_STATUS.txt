@@ -1,13 +1,15 @@
 GH7ST CLOUD — PROJECT STATUS
 
 Current app version:
-- 0.6.0 (versionCode 6)
+- 0.7.0 (versionCode 7)
 
 Implemented:
-- Refreshed electric-blue theme, adaptive launcher icon and animated navigation.
+- Refined electric-blue theme, adaptive GH7ST cloud-mark launcher icon and animated navigation.
 - Local shared-storage browser and file actions.
 - Supabase Auth and private Storage transfers.
-- TeraBox Open Platform integration: OAuth proxy, browsing, chunked upload and download.
+- TeraBox Open Platform OAuth proxy, browsing, chunked upload and download.
+- TeraBox file rename and delete actions with confirmation.
+- TeraBox file operations restricted to the assigned app namespace.
 - Encrypted Supabase and TeraBox session storage using Android Keystore AES-GCM.
 - Transfer history and interface preferences.
 
@@ -24,7 +26,7 @@ Not yet verified:
 - Device-specific Android behavior on physical phones.
 
 Known limitations:
-- TeraBox access tokens are renewed automatically through the secured server function; reauthorize when the refresh token expires (about 30 days).
+- Reauthorize when the TeraBox refresh token expires.
 - Cloud transfers are manual; no background synchronization or conflict resolution.
 - Supabase listing shows the first 100 objects.
 - Protected Android app-private folders remain inaccessible without platform/root privileges.
