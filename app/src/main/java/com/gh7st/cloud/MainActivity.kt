@@ -329,6 +329,8 @@ private fun Gh7stCloudApp(
                     outputFolder.mkdirs()
                     SupabaseClient(config).download(safeName, output, active)
                 }
+                val refreshed = withContext(Dispatchers.IO) { SupabaseClient(config).download(safeName, output, active) }
+                saveSession(refreshed)
                 fileRefresh++
                 logTransfer("Скачивание из Supabase", safeName + " → Download/GH7ST CLOUD", true)
                 cloudNotice = "Сохранено в Download/GH7ST CLOUD"
@@ -554,9 +556,17 @@ private fun Gh7stCloudApp(
                         },
                         onTestConnection = { candidate ->
                             scope.launch {
-                                val status = withContext(Dispatchers.IO) { SupabaseClient(candidate).testConnection() }
-                                cloudNotice = status
-                                cloudError = false
+                                cloudBusy = true
+                                try {
+                                    val status = withContext(Dispatchers.IO) { SupabaseClient(candidate).testConnection() }
+                                    cloudNotice = status
+                                    cloudError = false
+                                } catch (e: Exception) {
+                                    cloudNotice = e.message ?: "Не удалось подключиться к Supabase"
+                                    cloudError = true
+                                } finally {
+                                    cloudBusy = false
+                                }
                             }
                         },
                         onShowHiddenChanged = {
