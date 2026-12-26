@@ -329,6 +329,47 @@ class TeraboxClient {
         )
     }
 
+    /** Rename or delete a file inside this app's TeraBox namespace. */
+    private fun manageFile(file: TeraboxFile, operation: String, newName: String?, session: TeraboxSession) {
+        if (session.expiresAt <= System.currentTimeMillis()) {
+            throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
+        }
+        val safePath = file.path.trim().replace("\\", "/")
+        if (!safePath.startsWith("/From: Other Device/") ||
+            safePath.split('/').any { it == "." || it == ".." }
+        ) {
+            throw IOException("Файл находится вне пространства GH7ST CLOUD.")
+        }
+        val item = if (operation == "delete") {
+            safePath
+        } else {
+            val name = newName?.trim().orEmpty()
+            if (name.isBlank() || name == "." || name == ".." ||
+                name.contains("/") || name.contains("\\")
+            ) throw IOException("Укажи корректное имя файла без символов / и \\.")
+            JSONObject().put("path", safePath).put("newname", name)
+        }
+        val fileList = JSONArray().put(item).toString()
+        val endpoint = base(session.apiDomain) + "/openapi/api/filemanager?access_tokens=" +
+            encode(session.accessToken) + "&opera=" + operation + "&async=0"
+        val result = postForm(endpoint, mapOf("filelist" to fileList))
+        val info = result.optJSONArray("info")
+        if (info != null && info.length() > 0) {
+            val first = info.optJSONObject(0)
+            if (first != null && first.optInt("errno", 0) != 0) {
+                throw IOException("TeraBox не выполнил операцию (код " + first.optInt("errno") + ").")
+            }
+        }
+    }
+
+    fun rename(file: TeraboxFile, newName: String, session: TeraboxSession) {
+        manageFile(file, "rename", newName, session)
+    }
+
+    fun delete(file: TeraboxFile, session: TeraboxSession) {
+        manageFile(file, "delete", null, session)
+    }
+
     private fun makeChunks(file: File): List<Chunk> {
         val chunkSize = 16L * 1024L * 1024L
         val minMultiChunk = 4L * 1024L * 1024L
