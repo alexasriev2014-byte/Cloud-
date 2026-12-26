@@ -100,7 +100,11 @@ class TeraboxClient {
     private fun base(domain: String): String {
         val value = domain.trim().trimEnd('/')
         require(value.isNotBlank()) { "TeraBox API-домен не получен. Переподключи аккаунт." }
-        return if (value.startsWith("https://")) value else "https://" + value
+        return when {
+            value.startsWith("https://") -> value
+            value.startsWith("http://") -> "https://" + value.removePrefix("http://")
+            else -> "https://" + value
+        }
     }
 
     private fun readJson(connection: HttpURLConnection): JSONObject {
@@ -217,6 +221,7 @@ class TeraboxClient {
 
     fun upload(file: File, directory: String, session: TeraboxSession): TeraboxFile {
         if (!file.isFile || !file.canRead()) throw IOException("Выбранный файл недоступен.")
+        if (file.length() <= 0L) throw IOException("Пустой файл нельзя загрузить.")
         if (session.expiresAt <= System.currentTimeMillis()) {
             throw IOException("Срок сессии TeraBox истёк. Подключи аккаунт заново.")
         }
@@ -273,7 +278,7 @@ class TeraboxClient {
             lengths += length
             remaining -= length
         }
-        if (lengths.size > 1 && lengths.last() < minMultiChunk) {
+        if (lengths.size > 1 && lengths.last() <= minMultiChunk) {
             val tail = lengths.removeAt(lengths.lastIndex)
             lengths[lengths.lastIndex] = lengths.last() + tail
         }
@@ -291,7 +296,7 @@ class TeraboxClient {
                     md.update(buffer, 0, read)
                     left -= read
                 }
-                val hash = md.digest().joinToString("") { "%02x".format(it) }
+                val hash = md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 chunks += Chunk(offset, length, hash)
                 offset += length
             }
