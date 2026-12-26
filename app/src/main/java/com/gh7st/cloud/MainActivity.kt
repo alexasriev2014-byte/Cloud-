@@ -465,9 +465,17 @@ private fun Gh7stCloudApp(
                 if (teraboxClientId.isBlank()) throw IOException("Укажи TeraBox Client ID в настройках.")
                 teraboxBusy = true
                 teraboxNotice = "Завершаем безопасное подключение TeraBox…"
-                val connected = withContext(Dispatchers.IO) {
-                    TeraboxAuthProxy.exchangeCode(code, teraboxClientId, config, activeSupabase)
+                val refreshedAndConnected = withContext(Dispatchers.IO) {
+                    val supabaseClient = SupabaseClient(config)
+                    val validSupabaseSession = if (
+                        activeSupabase.expiresAt <= System.currentTimeMillis() + 45000L
+                    ) supabaseClient.refresh(activeSupabase) else activeSupabase
+                    validSupabaseSession to TeraboxAuthProxy.exchangeCode(
+                        code, teraboxClientId, config, validSupabaseSession
+                    )
                 }
+                saveSession(refreshedAndConnected.first)
+                val connected = refreshedAndConnected.second
                 saveTeraboxSession(connected)
                 teraboxNotice = "TeraBox подключён. Загружаем список файлов…"
                 teraboxError = false
