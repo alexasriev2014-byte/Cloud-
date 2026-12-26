@@ -15,7 +15,9 @@ The workflow uses Java 17, Android SDK 35, and Gradle 8.9.
 - Local shared-storage file manager with search, sorting, hidden-file visibility, folder creation, rename, delete, open, share, and import.
 - Supabase Auth and private Supabase Storage transfers.
 - Official TeraBox Open Platform OAuth, file browsing, chunked uploads and downloads.
+- TeraBox recursive search scoped to the assigned app folder.
 - TeraBox cloud file rename and delete with an in-app confirmation step.
+- Safer TeraBox transfers: bounded upload caching and temporary-file downloads to avoid leaving partial files.
 - TeraBox file operations are restricted to the assigned GH7ST CLOUD application namespace.
 - TeraBox and Supabase sessions encrypted with Android Keystore AES-GCM.
 - Transfer history, dark/light themes, and interface preferences.
