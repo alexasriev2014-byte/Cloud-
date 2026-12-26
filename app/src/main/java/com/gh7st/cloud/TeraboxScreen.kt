@@ -24,6 +24,9 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Lock
@@ -33,10 +36,13 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,6 +85,8 @@ fun TeraboxScreen(
     onRefresh: () -> Unit,
     onUpload: () -> Unit,
     onDownload: (TeraboxFile) -> Unit,
+    onDelete: (TeraboxFile) -> Unit,
+    onRename: (TeraboxFile, String) -> Unit,
     onOpenFolder: (TeraboxFile) -> Unit,
     onGoUp: () -> Unit,
     onOpenSupabase: () -> Unit,
@@ -91,6 +99,9 @@ fun TeraboxScreen(
     val hoursLeft = session?.let { ((it.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L) / 3600000L) } ?: 0L
     val isAtRoot = directory.trimEnd('/') == rootDirectory.trimEnd('/')
     var searchQuery by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<TeraboxFile?>(null) }
+    var renameValue by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<TeraboxFile?>(null) }
     val visibleFiles = files.filter { it.name.contains(searchQuery, ignoreCase = true) }
 
     LazyColumn(
@@ -292,16 +303,17 @@ fun TeraboxScreen(
                 }
             }
             items(visibleFiles, key = { it.path }) { file ->
+                var menuExpanded by remember(file.path) { mutableStateOf(false) }
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(panel)
                         .clickable(enabled = file.isDirectory) { onOpenFolder(file) }
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                        Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
                             .background(if (file.isDirectory) Color(0xFF174B6A) else Color(0xFF17384F)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -323,6 +335,30 @@ fun TeraboxScreen(
                     if (!file.isDirectory) {
                         IconButton(onClick = { onDownload(file) }, enabled = !busy) {
                             Icon(Icons.Default.Download, "Скачать", tint = GhColors.Cyan)
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }, enabled = !busy) {
+                            Icon(Icons.Default.MoreVert, "Действия", tint = muted)
+                        }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Переименовать") },
+                                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    renameTarget = file
+                                    renameValue = file.name
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Удалить") },
+                                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    deleteTarget = file
+                                }
+                            )
                         }
                     }
                 }
@@ -356,6 +392,52 @@ fun TeraboxScreen(
                 fontSize = 10.sp
             )
         }
+    }
+
+    val renameFile = renameTarget
+    if (renameFile != null) {
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Переименовать файл") },
+            text = {
+                OutlinedTextField(
+                    value = renameValue,
+                    onValueChange = { renameValue = it },
+                    singleLine = true,
+                    label = { Text("Новое имя") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameValue.isNotBlank() && renameValue.trim() != renameFile.name,
+                    onClick = {
+                        onRename(renameFile, renameValue.trim())
+                        renameTarget = null
+                    }
+                ) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Отмена") }
+            }
+        )
+    }
+
+    val deleteFile = deleteTarget
+    if (deleteFile != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Удалить из TeraBox?") },
+            text = { Text("Файл «" + deleteFile.name + "» будет удалён из облака.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(deleteFile)
+                    deleteTarget = null
+                }) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Отмена") }
+            }
+        )
     }
 }
 
