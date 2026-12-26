@@ -285,6 +285,26 @@ private fun Gh7stCloudApp(
         prefs.edit().putString("transfer_log", encodeLog(transferLog)).apply()
     }
 
+    suspend fun ensureFreshTeraboxSession(): TeraboxSession {
+        val active = teraboxSession ?: throw IOException("Сначала подключи TeraBox.")
+        if (active.expiresAt > System.currentTimeMillis() + 10L * 60L * 1000L) return active
+        if (active.refreshToken.isBlank()) throw IOException("Сессия TeraBox истекла. Подключи аккаунт заново.")
+        val supabaseActive = session ?: throw IOException("Для продления TeraBox войди в Supabase.")
+        val result = withContext(Dispatchers.IO) {
+            val client = SupabaseClient(config)
+            val validSupabase = if (
+                supabaseActive.expiresAt <= System.currentTimeMillis() + 45000L
+            ) client.refresh(supabaseActive) else supabaseActive
+            validSupabase to TeraboxAuthProxy.refreshSession(
+                teraboxClientId, active, config, validSupabase
+            )
+        }
+        saveSession(result.first)
+        saveTeraboxSession(result.second)
+        logTransfer("Автопродление TeraBox", "Refresh token безопасно обновлён", true)
+        return result.second
+    }
+
     fun runCloudRefresh() {
         val active = session ?: return
         if (config.projectUrl.isBlank() || config.publicKey.isBlank() || config.bucket.isBlank()) {
@@ -492,14 +512,15 @@ private fun Gh7stCloudApp(
         }
     }
 
-    LaunchedEffect(tab, cloudProvider, teraboxRefresh, teraboxDirectory, teraboxSession) {
+    LaunchedEffect(tab, cloudProvider, teraboxRefresh, teraboxDirectory, teraboxSession != null) {
         val active = teraboxSession
         if (tab == AppTab.CLOUD && cloudProvider == "terabox" && active != null) {
             teraboxBusy = true
             teraboxNotice = null
             try {
+                val freshSession = ensureFreshTeraboxSession()
                 val result = withContext(Dispatchers.IO) {
-                    TeraboxClient().listFiles(active, teraboxDirectory)
+                    TeraboxClient().listFiles(freshSession, teraboxDirectory)
                 }
                 teraboxFiles = result
                 teraboxError = false
@@ -523,6 +544,7 @@ private fun Gh7stCloudApp(
             teraboxBusy = true
             teraboxNotice = "Скачиваем " + item.name + "…"
             try {
+                val freshSession = ensureFreshTeraboxSession()
                 withContext(Dispatchers.IO) {
                     val folder = File(
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -536,7 +558,7 @@ private fun Gh7stCloudApp(
                     val output = File(folder, safeName).canonicalFile
                     val root = folder.canonicalPath + File.separator
                     if (!output.path.startsWith(root)) throw IOException("Некорректный путь сохранения.")
-                    TeraboxClient().download(item, output, active)
+                    TeraboxClient().download(item, output, freshSession)
                 }
                 logTransfer("Скачивание из TeraBox", item.name + " → Download/GH7ST CLOUD/TeraBox", true)
                 teraboxNotice = "Файл сохранён в Download/GH7ST CLOUD/TeraBox"
@@ -576,8 +598,9 @@ private fun Gh7stCloudApp(
                         }
                         target
                     }
+                    val freshSession = ensureFreshTeraboxSession()
                     val uploaded = withContext(Dispatchers.IO) {
-                        TeraboxClient().upload(cached!!, teraboxDirectory, active)
+                        TeraboxClient().upload(cached!!, teraboxDirectory, freshSession)
                     }
                     logTransfer("Загрузка в TeraBox", uploaded.name + " • " + formatBytes(uploaded.sizeBytes), true)
                     teraboxNotice = "Файл загружен: " + uploaded.name
