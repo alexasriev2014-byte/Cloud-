@@ -1852,7 +1852,7 @@ private fun SettingsScreen(
             }
         }
         item {
-            Text("GH7ST CLOUD 0.6.0 • Android 8.0+", color = muted, fontSize = 10.sp)
+            Text("GH7ST CLOUD 0.7.0 • Android 8.0+", color = muted, fontSize = 10.sp)
         }
     }
 }
