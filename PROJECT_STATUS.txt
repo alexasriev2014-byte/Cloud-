@@ -1,32 +1,31 @@
 GH7ST CLOUD — PROJECT STATUS
 
 Current app version:
-- 0.5.0 (versionCode 5)
-
-Build automation:
-- GitHub Actions workflow: .github/workflows/android.yml
-- Java 17, Android SDK 35, Gradle 8.9
-- Debug APK artifact: GH7ST-CLOUD-debug-apk
+- 0.6.0 (versionCode 6)
 
 Implemented:
-- Jetpack Compose interface with dark/light themes and animated navigation.
-- Local shared-storage browser: search, sorting, hidden files, create folder, rename, delete, open, share, import.
-- Android all-files access request (no root required for public shared folders).
-- Supabase Auth email/password sign-up and sign-in.
-- Supabase Storage manual upload, download and list.
-- Encrypted session tokens backed by Android Keystore AES-GCM.
-- Transfer activity history and app preferences.
-- Private per-user Storage policies in supabase/storage_policies.sql.
+- Refreshed electric-blue theme, adaptive launcher icon and animated navigation.
+- Local shared-storage browser and file actions.
+- Supabase Auth and private Storage transfers.
+- TeraBox Open Platform integration: OAuth proxy, browsing, chunked upload and download.
+- Encrypted Supabase and TeraBox session storage using Android Keystore AES-GCM.
+- Transfer history and interface preferences.
 
-Needs owner setup:
-- Create a Supabase project and private bucket named gh7st-cloud.
-- Run supabase/storage_policies.sql.
-- Enter the Project URL and publishable/anon key in app Settings.
-- No Supabase credentials or service_role key are committed to this repository.
+TeraBox owner setup:
+- TeraBox must approve the application and issue Client ID, Client Secret and Private Secret.
+- Deploy supabase/functions/terabox-auth.
+- Set TERABOX_CLIENT_ID, TERABOX_CLIENT_SECRET and TERABOX_PRIVATE_SECRET as Supabase Edge Function secrets.
+- Enter the matching Client ID in app settings and sign in to Supabase before connecting TeraBox.
+- Callback: gh7stcloud://teraboxOauth.
+
+Not yet verified:
+- TeraBox login/transfers against a real approved TeraBox Open Platform account.
+- Supabase Edge Function deployment and owner-side secrets.
+- Device-specific Android behavior on physical phones.
 
 Known limitations:
-- No automatic/background synchronization or conflict resolver yet.
-- Cloud list shows up to 100 objects per refresh.
-- In-app file upload is limited to 50 MB.
-- Android protected app-private folders remain inaccessible without platform/root privileges.
-- Current workflow produces a debug APK, not a Play Store release.
+- TeraBox OAuth tokens expire; reconnect when expired.
+- Cloud transfers are manual; no background synchronization or conflict resolution.
+- Supabase listing shows the first 100 objects.
+- Protected Android app-private folders remain inaccessible without platform/root privileges.
+- Workflow produces a debug APK, not a Play Store release.
